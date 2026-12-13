@@ -1,0 +1,17 @@
+{
+  "name": "Bulle — ta bulle d'étude",
+  "short_name": "Bulle",
+  "description": "Séances d'étude, sons de concentration, suivi des examens et un coach qui ne te donne pas les réponses.",
+  "lang": "fr-CA",
+  "start_url": "./#/seance",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#151329",
+  "theme_color": "#151329",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

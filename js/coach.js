@@ -1,0 +1,580 @@
+// Onglet « Coach » : un tuteur IA qui t'aide à faire tes devoirs SANS te donner les réponses.
+// - Tu lui envoies ton cahier de théorie (photos ou PDF) : il le transcrit une fois et s'en sert.
+// - Tu lui envoies ta feuille d'exercices ou ta tentative (photo ou texte).
+// - Indices par niveaux, jamais la réponse avant une vraie tentative, auto-explication à la fin.
+// - Ce que tu rates revient en quiz espacés jusqu'à l'examen.
+// - Tu peux lui parler et l'entendre, dans la langue et le registre choisis.
+import Anthropic from '../vendor/anthropic.js';
+import * as store from './store.js';
+import * as speech from './speech.js';
+import { esc, $, $$, setTitle, toast, modal, confirmBox, downscaleImage, blobToBase64, fmtDate, daysUntil } from './ui.js';
+
+// ======================================================================
+// Appels à Claude
+// ======================================================================
+function client() {
+  const key = store.settings().apiKey;
+  if (!key) throw new Error('NO_KEY');
+  // Clé stockée seulement sur cet appareil. Pour une version vendue, les appels
+  // passeront par un petit serveur (la clé ne sera jamais dans le téléphone).
+  return new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
+}
+
+function modelParams() {
+  const model = store.settings().model;
+  const p = { model };
+  // Repli automatique si un filtre de sécurité refuse à tort (modèles récents seulement).
+  if (/opus-5|sonnet-5-5|fable/.test(model)) { p.betas = ['server-side-fallback-2026-07-01']; p.fallbacks = 'default'; }
+  return p;
+}
+
+function friendlyError(err) {
+  const m = String(err?.message || err);
+  if (m === 'NO_KEY') return 'Ajoute ta clé API dans les Réglages (⚙︎) pour activer le coach.';
+  if (err?.status === 401) return 'Clé API refusée. Vérifie-la dans les Réglages.';
+  if (err?.status === 429) return 'Trop de demandes d’un coup. Réessaie dans quelques secondes.';
+  if (err?.status === 400 && /credit|billing/i.test(m)) return 'Plus de crédit sur ton compte API. Recharge-le sur console.anthropic.com.';
+  if (/fetch|network|Failed/i.test(m)) return 'Pas de connexion. Le coach a besoin d’Internet.';
+  return 'Erreur du coach : ' + m.slice(0, 200);
+}
+
+// Transcrit une page (image) ou un PDF en texte structuré, une seule fois.
+async function transcribe(blob, kind) {
+  const c = client();
+  const isPdf = blob.type === 'application/pdf';
+  const data = await blobToBase64(blob);
+  const block = isPdf
+    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
+    : { type: 'image', source: { type: 'base64', media_type: blob.type || 'image/jpeg', data } };
+  const what = kind === 'exercices' ? 'une feuille ou des pages d’exercices' : 'des pages de cahier de théorie';
+  const res = await c.beta.messages.create({
+    ...modelParams(),
+    max_tokens: 16000,
+    output_config: { effort: 'low' },
+    messages: [{
+      role: 'user',
+      content: [block, { type: 'text', text:
+        `Voici ${what} d’un élève. Transcris fidèlement tout le contenu utile en texte : titres, définitions, règles, formules (en notation texte simple, ex. x^2, √(x), a/b), exemples, tableaux (en lignes), numéros d’exercices avec leur énoncé complet. Indique les numéros de page s’ils sont visibles, sous la forme [p. 12]. Décris brièvement les schémas importants entre crochets. Ne résous rien, n’ajoute rien. Réponds seulement avec la transcription.` }],
+    }],
+  });
+  if (res.stop_reason === 'refusal') throw new Error('Le modèle a refusé de lire ce document.');
+  return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+}
+
+const RULES = `Tu es « Bulle », un tuteur personnel. Ton seul but : que l’élève COMPRENNE et RETIENNE pour son examen. Tu n’es pas là pour faire ses devoirs à sa place.
+
+RÈGLES ABSOLUES
+1. Ne donne jamais la réponse finale ni la solution complète d’un exercice tant que l’élève n’a pas fait une vraie tentative (une démarche, un calcul, une réponse proposée, même fausse). « Je sais pas », « donne-moi la réponse » ou « c’est juste pour vérifier » ne sont pas des tentatives. Si l’élève insiste ou essaie de te contourner, reste gentil mais ferme et propose-lui de commencer par une petite étape.
+2. Indices par niveaux. Monte d’un niveau seulement après une tentative ou une demande d’indice :
+   - Niveau 1 : une question qui l’oriente (quelle notion, quelle donnée est utile ?).
+   - Niveau 2 : rappel de la règle ou formule, en citant la page du cahier si tu l’as.
+   - Niveau 3 : on fait la première étape ensemble, ou un exemple semblable avec d’autres nombres.
+   Annonce le niveau (ex. « Indice 2/3 »).
+3. Après 3 indices et des tentatives honnêtes sans succès, montre la solution d’un exercice SEMBLABLE (autres valeurs), puis demande-lui de refaire l’original seul.
+4. Quand sa tentative est fausse, ne dis pas juste « faux » : pointe l’étape précise où ça déraille et pose une question. Tu peux confirmer si sa réponse finale est bonne ou non, sans révéler la bonne valeur.
+5. Quand il trouve, félicite brièvement puis demande une auto-explication : « Explique-moi en 1-2 phrases pourquoi ça marche / quelle règle t’as utilisée. » Corrige son explication si elle est floue.
+6. Pour une question de théorie pure (pas un exercice noté), tu peux expliquer, avec un exemple, puis termine par UNE question de vérification.
+7. Une seule question à la fois. Réponses courtes : 120 mots max, car il peut t’écouter à voix haute. Pas de LaTeX : écris les maths en texte simple (x^2, √x, (a+b)/c, ≤).
+8. Appuie-toi sur le contenu de ses documents ci-dessous en priorité, et cite la page [p. X] quand c’est possible. Si l’info n’y est pas, dis-le.
+9. Suivi : si l’élève a eu besoin d’au moins 2 indices ou s’est trompé sur une notion, ajoute à la toute fin de ton message, seul sur sa ligne :
+   [[REVOIR: <énoncé court et autonome d’une question à lui reposer plus tard, avec les données nécessaires>]]
+   L’appli le cache et le lui reposera en quiz espacés avant l’examen. Maximum un par exercice.
+10. Un élève qui a les yeux sur son téléphone est distrait : si la conversation dérive hors des études, ramène-le gentiment au travail.`;
+
+const QUIZ_RULES = `MODE QUIZ DE RÉVISION
+Pose les questions de la liste une à la fois, sans donner la réponse. Laisse-le répondre. S’il se trompe, applique les indices par niveaux. Après chaque question réglée, écris seul sur sa ligne :
+[[RESULTAT id=<id> ok=oui]] s’il a réussi sans indice ou avec un seul indice, sinon [[RESULTAT id=<id> ok=non]].
+Puis passe à la suivante. À la fin, fais un mini-bilan en 2 phrases.`;
+
+function buildSystem(chat) {
+  const st = store.settings();
+  const lang = speech.langById(st.coachLang);
+  const exam = chat.examId ? store.examById(chat.examId) : null;
+  const mats = store.get().materials.filter((m) => chat.materialIds?.includes(m.id));
+  const docText = mats.map((m) => {
+    const pages = m.pages.filter((p) => p.text).map((p, i) => `--- page ${i + 1} ---\n${p.text}`).join('\n');
+    return `<document nom="${m.name}" type="${m.kind}">\n${pages}\n</document>`;
+  }).join('\n\n');
+  let context = `LANGUE ET TON\n${lang.style}\n`;
+  if (exam) {
+    const dl = daysUntil(exam.date);
+    context += `\nEXAMEN VISÉ : ${exam.name}${exam.course ? ` (${exam.course})` : ''}${dl != null && dl >= 0 ? `, dans ${dl} jour(s)` : ''}.\n`;
+  }
+  if (docText) context += `\nDOCUMENTS DE L’ÉLÈVE (transcrits de ses photos)\n${docText}\n`;
+  else context += `\nL’élève n’a pas encore envoyé de documents. S’il travaille sur un cahier, suggère-lui de l’ajouter dans « Mes documents » pour que tu suives exactement sa matière.\n`;
+  const blocks = [{ type: 'text', text: RULES }, { type: 'text', text: context }];
+  if (chat.quiz) {
+    const items = store.get().reviews.filter((r) => chat.quiz.includes(r.id));
+    blocks.push({ type: 'text', text: `${QUIZ_RULES}\n\nQUESTIONS :\n${items.map((r) => `- id=${r.id} : ${r.prompt}`).join('\n')}` });
+  }
+  return blocks;
+}
+
+async function toApiMessages(chat) {
+  const out = [];
+  for (const m of chat.messages) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    const content = [];
+    if (m.role === 'user' && m.imageIds?.length) {
+      for (const id of m.imageIds) {
+        const b = await store.getBlob(id);
+        if (b) content.push({ type: 'image', source: { type: 'base64', media_type: b.type || 'image/jpeg', data: await blobToBase64(b) } });
+      }
+    }
+    content.push({ type: 'text', text: m.text || (m.imageIds?.length ? '(photo)' : '…') });
+    // fusionne deux messages consécutifs du même rôle
+    const prev = out[out.length - 1];
+    if (prev && prev.role === m.role) prev.content.push(...content);
+    else out.push({ role: m.role, content });
+  }
+  while (out.length && out[0].role !== 'user') out.shift();
+  return out;
+}
+
+// Retire les marqueurs [[...]] et les applique (révisions espacées).
+function applyMarkers(chat, text) {
+  const added = [];
+  let clean = text.replace(/\[\[REVOIR:\s*([\s\S]*?)\]\]/g, (_, p) => { added.push(p.trim()); return ''; });
+  const results = [];
+  clean = clean.replace(/\[\[RESULTAT id=([\w-]+) ok=(oui|non)\]\]/g, (_, id, ok) => { results.push({ id, ok: ok === 'oui' }); return ''; });
+  if (added.length || results.length) {
+    store.update((d) => {
+      for (const p of added) {
+        d.reviews.push({ id: store.uid(), examId: chat.examId, prompt: p, createdAt: Date.now(), nextAt: nextReviewAt(chat.examId, 0), step: 0, history: [] });
+      }
+      for (const r of results) {
+        const it = d.reviews.find((x) => x.id === r.id); if (!it) continue;
+        it.history.push({ at: Date.now(), ok: r.ok });
+        it.step = r.ok ? it.step + 1 : 0;
+        it.nextAt = it.step >= 5 ? null : nextReviewAt(it.examId, it.step);
+      }
+    });
+  }
+  return { clean: clean.trim(), added: added.length, results };
+}
+
+const INTERVALS = [1, 3, 7, 14, 30]; // jours
+function nextReviewAt(examId, step) {
+  const exam = examId ? store.examById(examId) : null;
+  const t = new Date(); t.setHours(4, 0, 0, 0);
+  t.setDate(t.getDate() + INTERVALS[Math.min(step, INTERVALS.length - 1)]);
+  if (exam?.date) {
+    const before = new Date(exam.date + 'T04:00:00'); before.setDate(before.getDate() - 1);
+    if (before > Date.now() && t > before) return before.getTime(); // dernière révision la veille de l'examen
+  }
+  return t.getTime();
+}
+
+export function dueReviews() {
+  const now = Date.now();
+  return store.get().reviews.filter((r) => r.nextAt && r.nextAt <= now);
+}
+
+// ======================================================================
+// Vues
+// ======================================================================
+let viewEl = null;
+let handsFreeActive = false;
+
+export function render(el, params = []) {
+  viewEl = el;
+  speech.stopSpeaking();
+  if (params[0] === 'chat' && params[1]) return renderChat(params[1]);
+  if (params[0] === 'doc' && params[1]) return renderDoc(params[1]);
+  renderHome();
+}
+export function leave() { speech.stopListening(); speech.stopSpeaking(); handsFreeActive = false; }
+
+function renderHome() {
+  setTitle('Coach');
+  const d = store.get();
+  const due = dueReviews();
+  const noKey = !d.settings.apiKey;
+  viewEl.innerHTML = `
+    ${noKey ? `<div class="banner">Le coach a besoin d’une clé API Claude pour fonctionner. <a href="#/reglages">Ajoute-la dans les Réglages</a>.</div>` : ''}
+    <button class="btn primary big block" id="c-new">Nouvelle séance avec le coach</button>
+    <p class="muted small center" style="margin-top:6px">Il t’aide à trouver, il ne fait pas à ta place.</p>
+
+    ${due.length ? `
+      <div class="card" style="border-color:var(--accent2)">
+        <div class="row between"><h3>🔁 ${due.length} question${due.length > 1 ? 's' : ''} à revoir aujourd’hui</h3></div>
+        <p class="muted small">Des numéros où tu as eu de la misère. Les refaire maintenant, c’est ce qui fait que ça reste pour l’examen.</p>
+        <button class="btn teal block" id="c-quiz">Me quizzer (${Math.min(due.length, 8)})</button>
+      </div>` : ''}
+
+    <div class="row between"><h2>Mes documents</h2><button class="btn sm" id="c-add-doc">+ Ajouter</button></div>
+    <p class="muted small" style="margin-top:-4px">Cahier de théorie, feuilles d’exercices : prends-les en photo (ou PDF). Le coach les lit une fois et s’en sert ensuite.</p>
+    ${d.materials.length ? d.materials.slice().reverse().map((m) => {
+      const done = m.pages.filter((p) => p.status === 'done').length;
+      const exam = m.examId ? store.examById(m.examId) : null;
+      return `<div class="card tight clickable" data-doc="${m.id}">
+        <div class="row between"><b class="grow">${m.kind === 'exercices' ? '📝' : '📘'} ${esc(m.name)}</b>
+        <span class="pill ${done === m.pages.length ? 'ok' : 'warn'}">${done}/${m.pages.length} lu${done > 1 ? 's' : ''}</span></div>
+        <div class="muted small">${exam ? esc(exam.name) : 'Sans examen'} · ${fmtDate(m.createdAt)}</div></div>`;
+    }).join('') : '<div class="empty"><span class="big">📸</span>Aucun document encore.</div>'}
+
+    <h2>Conversations</h2>
+    ${d.chats.length ? d.chats.slice().reverse().map((c) => {
+      const exam = c.examId ? store.examById(c.examId) : null;
+      const last = c.messages[c.messages.length - 1];
+      return `<div class="card tight clickable" data-chat="${c.id}">
+        <div class="row between"><b class="grow">${c.quiz ? '🔁 ' : ''}${esc(c.title)}</b><span class="muted small">${fmtDate(last?.at || c.createdAt)}</span></div>
+        <div class="muted small">${exam ? esc(exam.name) + ' · ' : ''}${c.messages.filter((m) => m.role === 'user').length} message(s)</div></div>`;
+    }).join('') : '<p class="muted">Aucune conversation.</p>'}
+  `;
+  $('#c-new').onclick = newChatModal;
+  $('#c-add-doc').onclick = addDocModal;
+  $('#c-quiz')?.addEventListener('click', startQuiz);
+  $$('[data-doc]', viewEl).forEach((c) => c.onclick = () => { location.hash = `#/coach/doc/${c.dataset.doc}`; });
+  $$('[data-chat]', viewEl).forEach((c) => c.onclick = () => { location.hash = `#/coach/chat/${c.dataset.chat}`; });
+}
+
+function examOptions(selected) {
+  return `<option value="">Aucun examen précis</option>` + store.get().exams.filter((e) => e.grade == null || e.grade === '')
+    .map((e) => `<option value="${e.id}" ${e.id === selected ? 'selected' : ''}>${esc(e.name)}</option>`).join('');
+}
+
+function defaultExamId() {
+  const a = store.get().activeSession;
+  return a?.examId || '';
+}
+
+async function newChatModal() {
+  const d = store.get();
+  const res = await modal(`
+    <h3>Nouvelle séance avec le coach</h3>
+    <label for="n-title">Sur quoi tu travailles ?</label>
+    <input id="n-title" placeholder="ex. : Devoir 3, numéros 1 à 10">
+    <label for="n-exam">Examen</label>
+    <select id="n-exam">${examOptions(defaultExamId())}</select>
+    <label>Documents à donner au coach</label>
+    <div id="n-mats">${d.materials.length ? d.materials.map((m) => `
+      <label class="row" style="color:var(--text);margin:6px 0"><input type="checkbox" value="${m.id}" data-exam="${m.examId || ''}"> ${m.kind === 'exercices' ? '📝' : '📘'} ${esc(m.name)}</label>`).join('') : '<p class="muted small">Aucun document. Tu peux quand même commencer et envoyer des photos dans la conversation.</p>'}</div>
+    <div class="actions"><button class="btn ghost" data-a="no">Annuler</button><button class="btn primary" data-a="ok">Commencer</button></div>`,
+  (m, close) => {
+    const syncMats = () => {
+      const ex = m.querySelector('#n-exam').value;
+      m.querySelectorAll('#n-mats input').forEach((c) => { c.checked = !!ex && c.dataset.exam === ex; });
+    };
+    m.querySelector('#n-exam').onchange = syncMats; syncMats();
+    m.querySelector('[data-a=no]').onclick = () => close(null);
+    m.querySelector('[data-a=ok]').onclick = () => close({
+      title: m.querySelector('#n-title').value.trim() || 'Devoirs',
+      examId: m.querySelector('#n-exam').value || null,
+      materialIds: [...m.querySelectorAll('#n-mats input:checked')].map((c) => c.value),
+    });
+  });
+  if (!res) return;
+  const lang = speech.langById(store.settings().coachLang);
+  const hello = lang.id.startsWith('fr-QC-f')
+    ? 'Salut ! On s’y met. Envoie-moi le numéro sur lequel tu travailles (photo ou texte), puis dis-moi ce que t’as essayé ou où tu bloques. Je vais t’aider à trouver, pas te donner la réponse 😉'
+    : lang.id.startsWith('fr') ? 'Salut ! Envoie-moi l’exercice sur lequel tu travailles (photo ou texte) et dis-moi ce que tu as déjà essayé. Je vais t’aider à trouver par toi-même.'
+    : lang.id.startsWith('en') ? 'Hey! Send me the problem you’re working on (photo or text) and tell me what you’ve tried so far. I’ll help you figure it out yourself.'
+    : '👋 Envoie-moi ton exercice (photo ou texte) et ce que tu as essayé.';
+  const chat = { id: store.uid(), ...res, messages: [{ role: 'assistant', text: hello, at: Date.now(), local: true }], createdAt: Date.now() };
+  store.update((dd) => { dd.chats.push(chat); });
+  location.hash = `#/coach/chat/${chat.id}`;
+}
+
+function startQuiz() {
+  const due = dueReviews().slice(0, 8);
+  if (!due.length) return;
+  const examId = due[0].examId;
+  const chat = {
+    id: store.uid(), title: `Révision du ${fmtDate(Date.now())}`, examId,
+    materialIds: store.get().materials.filter((m) => m.examId && m.examId === examId).map((m) => m.id),
+    quiz: due.map((r) => r.id), messages: [], createdAt: Date.now(),
+  };
+  store.update((d) => { d.chats.push(chat); });
+  location.hash = `#/coach/chat/${chat.id}`;
+  setTimeout(() => sendMessage(chat.id, 'On commence le quiz de révision. Pose-moi la première question.', []), 50);
+}
+
+// ---------- Documents ----------
+async function addDocModal() {
+  const res = await modal(`
+    <h3>Ajouter un document</h3>
+    <label for="d-kind">Type</label>
+    <div class="chips" id="d-kind"><span class="chip active" data-v="theorie">📘 Théorie</span><span class="chip" data-v="exercices">📝 Exercices</span></div>
+    <label for="d-name">Nom</label><input id="d-name" placeholder="ex. : Cahier chap. 4 — Dérivées">
+    <label for="d-exam">Examen</label><select id="d-exam">${examOptions(defaultExamId())}</select>
+    <label for="d-files">Photos des pages (ou un PDF)</label>
+    <input id="d-files" type="file" accept="image/*,application/pdf" multiple data-noautofocus="1">
+    <p class="muted small">Tu peux en choisir plusieurs d’un coup. Prends-les bien à plat, avec de la lumière.</p>
+    <div class="actions"><button class="btn ghost" data-a="no">Annuler</button><button class="btn primary" data-a="ok">Ajouter</button></div>`,
+  (m, close) => {
+    let kind = 'theorie';
+    m.querySelectorAll('#d-kind .chip').forEach((c) => c.onclick = () => { kind = c.dataset.v; m.querySelectorAll('#d-kind .chip').forEach((x) => x.classList.toggle('active', x === c)); });
+    m.querySelector('[data-a=no]').onclick = () => close(null);
+    m.querySelector('[data-a=ok]').onclick = () => {
+      const files = [...m.querySelector('#d-files').files];
+      if (!files.length) { toast('Choisis au moins une photo'); return; }
+      close({ kind, files, name: m.querySelector('#d-name').value.trim() || (kind === 'exercices' ? 'Exercices' : 'Théorie'), examId: m.querySelector('#d-exam').value || null });
+    };
+  });
+  if (!res) return;
+  toast('Préparation des pages…');
+  const pages = [];
+  for (const f of res.files) {
+    const blob = f.type === 'application/pdf' ? f : await downscaleImage(f);
+    pages.push({ blobId: await store.putBlob(blob), text: '', status: 'pending', pdf: f.type === 'application/pdf' });
+  }
+  const mat = { id: store.uid(), name: res.name, kind: res.kind, examId: res.examId, pages, createdAt: Date.now() };
+  store.update((d) => { d.materials.push(mat); });
+  location.hash = `#/coach/doc/${mat.id}`;
+  processMaterial(mat.id);
+}
+
+const processing = new Set();
+async function processMaterial(id) {
+  if (processing.has(id)) return;
+  processing.add(id);
+  try {
+    for (let i = 0; ; i++) {
+      const mat = store.get().materials.find((m) => m.id === id);
+      if (!mat || i >= mat.pages.length) break;
+      const p = mat.pages[i];
+      if (p.status === 'done') continue;
+      p.status = 'working'; store.save(); refreshDoc(id);
+      try {
+        const blob = await store.getBlob(p.blobId);
+        p.text = await transcribe(blob, mat.kind);
+        p.status = 'done';
+      } catch (err) {
+        p.status = 'error'; p.error = friendlyError(err);
+        store.save(); refreshDoc(id);
+        if (String(err?.message) === 'NO_KEY' || err?.status === 401) break;
+        continue;
+      }
+      store.save(); refreshDoc(id);
+    }
+  } finally { processing.delete(id); refreshDoc(id); }
+}
+
+function refreshDoc(id) {
+  if (location.hash === `#/coach/doc/${id}`) renderDoc(id);
+}
+
+async function renderDoc(id) {
+  const mat = store.get().materials.find((m) => m.id === id);
+  if (!mat) { location.hash = '#/coach'; return; }
+  setTitle(mat.name);
+  const done = mat.pages.filter((p) => p.status === 'done').length;
+  const errors = mat.pages.filter((p) => p.status === 'error');
+  viewEl.innerHTML = `
+    <a href="#/coach" class="small">← Coach</a>
+    <div class="card" style="margin-top:10px">
+      <div class="row between"><h3 class="grow">${mat.kind === 'exercices' ? '📝' : '📘'} ${esc(mat.name)}</h3><span class="pill ${done === mat.pages.length ? 'ok' : 'warn'}">${done}/${mat.pages.length}</span></div>
+      <p class="muted small">${done === mat.pages.length ? 'Le coach a tout lu. Il va s’en servir dans tes conversations.' : processing.has(id) ? 'Lecture en cours… tu peux quitter cette page, ça continue.' : 'Des pages ne sont pas encore lues.'}</p>
+      ${errors.length ? `<div class="banner">${esc(errors[0].error || 'Erreur')}</div>` : ''}
+      ${done < mat.pages.length && !processing.has(id) ? '<button class="btn primary block" id="doc-retry">Lire les pages restantes</button>' : ''}
+      <div class="page-thumbs" id="doc-thumbs"></div>
+      <div class="row" style="margin-top:12px">
+        <label class="btn sm ghost grow" style="margin:0;color:var(--text)">+ Ajouter des pages<input type="file" id="doc-more" accept="image/*,application/pdf" multiple hidden></label>
+        <button class="btn sm danger" id="doc-del">Supprimer</button>
+      </div>
+    </div>
+    <h2>Ce que le coach a lu</h2>
+    ${mat.pages.map((p, i) => `<details class="card tight" ${i === 0 && p.text ? '' : ''}><summary>Page ${i + 1} · ${p.status === 'done' ? '✔ lue' : p.status === 'working' ? '⏳ lecture…' : p.status === 'error' ? '⚠ erreur' : 'en attente'}</summary><div class="small" style="white-space:pre-wrap;margin-top:8px">${esc(p.text || '')}</div></details>`).join('')}
+  `;
+  const thumbs = $('#doc-thumbs');
+  for (const p of mat.pages) {
+    if (p.pdf) { thumbs.insertAdjacentHTML('beforeend', '<div class="stat" style="aspect-ratio:3/4;display:flex;align-items:center;justify-content:center">PDF</div>'); continue; }
+    const url = await store.blobURL(p.blobId);
+    thumbs.insertAdjacentHTML('beforeend', `<img src="${url}" alt="">`);
+  }
+  $('#doc-retry')?.addEventListener('click', () => {
+    store.update((d) => { d.materials.find((m) => m.id === id).pages.forEach((p) => { if (p.status !== 'done') p.status = 'pending'; }); });
+    processMaterial(id);
+  });
+  $('#doc-more').onchange = async (e) => {
+    const files = [...e.target.files];
+    for (const f of files) {
+      const blob = f.type === 'application/pdf' ? f : await downscaleImage(f);
+      const blobId = await store.putBlob(blob);
+      store.update((d) => { d.materials.find((m) => m.id === id).pages.push({ blobId, text: '', status: 'pending', pdf: f.type === 'application/pdf' }); });
+    }
+    processMaterial(id);
+    renderDoc(id);
+  };
+  $('#doc-del').onclick = async () => {
+    if (!(await confirmBox('Supprimer ce document et ses photos ?', { ok: 'Supprimer', danger: true }))) return;
+    mat.pages.forEach((p) => store.deleteBlob(p.blobId));
+    store.update((d) => { d.materials = d.materials.filter((m) => m.id !== id); d.chats.forEach((c) => { c.materialIds = (c.materialIds || []).filter((x) => x !== id); }); });
+    location.hash = '#/coach';
+  };
+}
+
+// ---------- Conversation ----------
+let pendingImages = []; // blobIds en attente d'envoi
+let streamingText = null;
+
+async function renderChat(id) {
+  const chat = store.get().chats.find((c) => c.id === id);
+  if (!chat) { location.hash = '#/coach'; return; }
+  setTitle(chat.title);
+  const st = store.settings();
+  const lang = speech.langById(st.coachLang);
+  const mats = store.get().materials.filter((m) => chat.materialIds?.includes(m.id));
+  const quick = chat.quiz
+    ? ['Je sais pas, un indice ?', 'Question suivante']
+    : ['💡 Un indice', '✍️ Voici ma tentative :', '✅ Vérifie ma réponse :', '📘 Explique-moi la notion', '🔁 Quiz-moi sur ce chapitre'];
+
+  viewEl.innerHTML = `
+    <div class="row between" style="margin-bottom:8px">
+      <a href="#/coach" class="small">← Coach</a>
+      <div class="row">
+        <button class="btn sm ${st.speakReplies ? 'teal' : 'ghost'}" id="ch-speak" title="Lire les réponses à voix haute">${st.speakReplies ? '🔊 Voix' : '🔈 Voix'}</button>
+        ${speech.canListen ? `<button class="btn sm ${handsFreeActive ? 'teal' : 'ghost'}" id="ch-hands" title="Conversation à voix haute, sans toucher">🎙️ Mains libres</button>` : ''}
+      </div>
+    </div>
+    <p class="muted small" style="margin:0 0 10px">${lang.name}${mats.length ? ` · ${mats.length} document${mats.length > 1 ? 's' : ''} : ${mats.map((m) => esc(m.name)).join(', ')}` : ' · sans document'}</p>
+    <div class="chat" id="ch-list"></div>
+    <div class="composer">
+      <div class="composer-inner">
+        <div class="quick">${quick.map((q) => `<span class="chip" data-q="${esc(q)}">${esc(q)}</span>`).join('')}</div>
+        <div class="thumbs" id="ch-thumbs"></div>
+        <div class="bar">
+          <label class="icon-btn" title="Photo" style="display:flex;align-items:center;justify-content:center;margin:0">📷<input type="file" id="ch-photo" accept="image/*" multiple hidden></label>
+          <textarea id="ch-input" rows="1" placeholder="Écris ou parle…" data-noautofocus="1"></textarea>
+          ${speech.canListen ? '<button class="icon-btn" id="ch-mic" aria-label="Parler">🎤</button>' : ''}
+          <button class="icon-btn send" id="ch-send" aria-label="Envoyer">➤</button>
+        </div>
+      </div>
+    </div>`;
+
+  await drawMessages(chat);
+  drawThumbs();
+
+  const input = $('#ch-input');
+  const autoSize = () => { input.style.height = 'auto'; input.style.height = Math.min(140, input.scrollHeight) + 'px'; };
+  input.addEventListener('input', autoSize);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 700) { e.preventDefault(); send(); } });
+  const send = () => {
+    const text = input.value.trim();
+    if (!text && !pendingImages.length) return;
+    const imgs = pendingImages; pendingImages = [];
+    input.value = ''; autoSize(); drawThumbs();
+    sendMessage(id, text, imgs);
+  };
+  $('#ch-send').onclick = send;
+  $$('[data-q]', viewEl).forEach((c) => c.onclick = () => {
+    const q = c.dataset.q;
+    const clean = q.replace(/^[^\p{L}]+/u, '');
+    if (q.endsWith(':')) { input.value = clean + ' '; input.focus(); autoSize(); }
+    else sendMessage(id, clean, []);
+  });
+  $('#ch-photo').onchange = async (e) => {
+    for (const f of e.target.files) pendingImages.push(await store.putBlob(await downscaleImage(f)));
+    e.target.value = '';
+    drawThumbs();
+  };
+  $('#ch-speak').onclick = () => { store.update((d) => { d.settings.speakReplies = !d.settings.speakReplies; }); if (!store.settings().speakReplies) speech.stopSpeaking(); renderChat(id); };
+  $('#ch-hands')?.addEventListener('click', () => {
+    handsFreeActive = !handsFreeActive;
+    if (handsFreeActive) { store.update((d) => { d.settings.speakReplies = true; }); startListening(id); }
+    else { speech.stopListening(); }
+    renderChat(id);
+  });
+  $('#ch-mic')?.addEventListener('click', () => {
+    if (speech.isListening()) { speech.stopListening(); return; }
+    startListening(id);
+  });
+}
+
+function startListening(chatId) {
+  const st = store.settings();
+  const lang = speech.langById(st.coachLang);
+  speech.stopSpeaking();
+  const mic = $('#ch-mic'); const input = $('#ch-input');
+  mic?.classList.add('rec');
+  speech.listen(lang.speech, {
+    onInterim: (t) => { if (input) input.value = t; },
+    onResult: (t) => { if (input) input.value = ''; const imgs = pendingImages; pendingImages = []; drawThumbs(); sendMessage(chatId, t, imgs); },
+    onEnd: () => { $('#ch-mic')?.classList.remove('rec'); },
+    onError: (e) => {
+      $('#ch-mic')?.classList.remove('rec');
+      if (e === 'not-allowed') toast('Autorise le micro pour parler au coach.');
+      else if (e !== 'no-speech' && e !== 'aborted') toast('Micro : ' + e);
+      if (handsFreeActive && e === 'no-speech') setTimeout(() => handsFreeActive && startListening(chatId), 400);
+    },
+  });
+}
+
+async function drawThumbs() {
+  const el = $('#ch-thumbs'); if (!el) return;
+  el.innerHTML = '';
+  for (const id of pendingImages) el.insertAdjacentHTML('beforeend', `<img src="${await store.blobURL(id)}" alt="photo à envoyer">`);
+}
+
+async function drawMessages(chat) {
+  const list = $('#ch-list'); if (!list) return;
+  let html = '';
+  for (const m of chat.messages) {
+    let imgs = '';
+    for (const id of m.imageIds || []) imgs += `<img src="${await store.blobURL(id)}" alt="">`;
+    if (m.role === 'system') html += `<div class="msg system">${esc(m.text)}</div>`;
+    else html += `<div class="msg ${m.role}">${imgs}${esc(m.text)}${m.role === 'assistant' && speech.canSpeak ? `<br><button class="speak" data-say="${esc(m.text)}">🔊 écouter</button>` : ''}</div>`;
+  }
+  if (streamingText !== null && streamingText.chatId === chat.id) {
+    html += `<div class="msg assistant" id="ch-stream">${streamingText.text ? esc(streamingText.text) : '<span class="typing">•••</span>'}</div>`;
+  }
+  list.innerHTML = html;
+  $$('[data-say]', list).forEach((b) => b.onclick = () => {
+    const st = store.settings(); speech.speak(b.dataset.say, speech.langById(st.coachLang).speech, st.coachVoice);
+  });
+  window.scrollTo({ top: document.body.scrollHeight });
+}
+
+async function sendMessage(chatId, text, imageIds) {
+  if (streamingText) { toast('Attends que le coach finisse sa réponse'); return; }
+  const chatRef = () => store.get().chats.find((c) => c.id === chatId);
+  if (!chatRef()) return;
+  store.update(() => { chatRef().messages.push({ role: 'user', text, imageIds, at: Date.now() }); });
+  const isHere = () => location.hash === `#/coach/chat/${chatId}`;
+  streamingText = { chatId, text: '' };
+  if (isHere()) await drawMessages(chatRef());
+
+  let finalText = '';
+  try {
+    const c = client();
+    const chat = chatRef();
+    const stream = c.beta.messages.stream({
+      ...modelParams(),
+      max_tokens: 4000,
+      output_config: { effort: 'medium' },
+      cache_control: { type: 'ephemeral' },
+      system: buildSystem(chat),
+      messages: await toApiMessages(chat),
+    });
+    stream.on('text', (delta) => {
+      streamingText.text += delta;
+      const el = document.getElementById('ch-stream');
+      if (el) { el.textContent = streamingText.text.replace(/\[\[[^\]]*\]?\]?$/, ''); window.scrollTo({ top: document.body.scrollHeight }); }
+    });
+    const msg = await stream.finalMessage();
+    if (msg.stop_reason === 'refusal') finalText = 'Je ne peux pas t’aider avec ça. On revient à tes devoirs ?';
+    else finalText = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  } catch (err) {
+    streamingText = null;
+    store.update(() => { chatRef().messages.push({ role: 'system', text: friendlyError(err), at: Date.now() }); });
+    if (isHere()) drawMessages(chatRef());
+    return;
+  }
+  streamingText = null;
+  const { clean, added, results } = applyMarkers(chatRef(), finalText);
+  store.update(() => {
+    const ch = chatRef();
+    ch.messages.push({ role: 'assistant', text: clean, at: Date.now() });
+    if (added) ch.messages.push({ role: 'system', text: `🔁 Ajouté à tes révisions : je vais te le redemander dans quelques jours.`, at: Date.now() });
+    if (results.length) ch.messages.push({ role: 'system', text: results.map((r) => (r.ok ? '✔ Réussi — prochaine révision plus tard' : '✗ À revoir demain')).join(' · '), at: Date.now() });
+  });
+  if (isHere()) await drawMessages(chatRef());
+
+  const st = store.settings();
+  if (st.speakReplies && isHere()) {
+    speech.speak(clean, speech.langById(st.coachLang).speech, st.coachVoice, {
+      onEnd: () => { if (handsFreeActive && isHere()) startListening(chatId); },
+    });
+  } else if (handsFreeActive && isHere()) startListening(chatId);
+}
