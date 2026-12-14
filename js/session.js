@@ -48,82 +48,68 @@ function newDraft() {
 }
 
 function renderSetup() {
-  setTitle('Créer une séance');
+  setTitle('Séance');
   if (!draft) draft = newDraft();
   const d = store.get();
-  const exams = d.exams.filter((e) => !e.grade);
-  const upcoming = exams.filter((e) => daysUntil(e.date) !== null && daysUntil(e.date) >= 0)
-    .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 2);
-  const todaySec = d.sessions.filter((s) => new Date(s.startedAt).toDateString() === new Date().toDateString())
-    .reduce((a, s) => a + (s.workSec || 0), 0);
+  const exams = d.exams.filter((e) => e.grade == null || e.grade === '');
   const allS = sounds.allSounds().filter((s) => !s.remote);
+  const preset = PRESETS.find((p) => p.work === draft.workMin && p.brk === draft.breakMin);
 
   viewEl.innerHTML = `
-    <div class="grid2" style="margin-bottom:12px">
-      <div class="stat"><b>${fmtDuration(todaySec)}</b><span>étudié aujourd’hui</span></div>
-      <div class="stat"><b>${upcoming[0] ? `J-${daysUntil(upcoming[0].date)}` : '—'}</b><span>${upcoming[0] ? esc(upcoming[0].name) : 'aucun examen à venir'}</span></div>
-    </div>
+    <div class="hero">
+      <input id="f-title" class="big-input" placeholder="Tu travailles sur quoi ?" value="${esc(draft.title)}">
 
-    <div class="card">
-      <label for="f-exam">Pour quel examen ?</label>
-      <div class="row">
-        <select id="f-exam" class="grow">
-          <option value="">Aucun examen précis</option>
-          ${exams.map((e) => `<option value="${e.id}" ${e.id === draft.examId ? 'selected' : ''}>${esc(e.name)}${e.date ? ` · ${e.date}` : ''}</option>`).join('')}
+      <div class="field-row">
+        <span>Examen</span>
+        <select id="f-exam">
+          <option value="">Aucun</option>
+          ${exams.map((e) => `<option value="${e.id}" ${e.id === draft.examId ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}
+          <option value="__new">+ Nouvel examen…</option>
         </select>
-        <button class="btn sm ghost" id="f-new-exam">+ Examen</button>
       </div>
-      <label for="f-title">Sur quoi tu travailles ?</label>
-      <input id="f-title" placeholder="ex. : Chapitre 4, dérivées — exercices 1 à 12" value="${esc(draft.title)}">
+      <div class="field-row">
+        <span>Son</span>
+        <select id="f-sound">
+          <option value="none:">Silence</option>
+          ${d.playlists.length ? `<optgroup label="Mes listes">${d.playlists.map((p) => `<option value="playlist:${p.id}" ${draft.sound.type === 'playlist' && draft.sound.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup>` : ''}
+          ${sounds.CATEGORIES.map((c) => {
+            const items = allS.filter((s) => s.cat === c.id);
+            return items.length ? `<optgroup label="${esc(c.name)}">${items.map((s) => `<option value="sound:${s.id}" ${draft.sound.type === 'sound' && draft.sound.id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>` : '';
+          }).join('')}
+        </select>
+      </div>
+      <div class="field-row">
+        <span>Rythme</span>
+        <select id="f-preset">
+          ${PRESETS.map((p, i) => `<option value="${i}" ${p === preset ? 'selected' : ''}>${p.label} min</option>`).join('')}
+          ${preset ? '' : `<option selected value="custom">${draft.workMin} / ${draft.breakMin} min</option>`}
+        </select>
+      </div>
     </div>
 
-    <div class="card">
-      <h3>Ce que tu as à faire</h3>
-      <p class="muted small">Ajoute chaque chose à faire. Tu vas les cocher pendant la séance.</p>
+    <details class="more" ${draft.tasks.length ? 'open' : ''}>
+      <summary>Plus d’options</summary>
+      <label for="f-task">Tâches</label>
       <div id="f-tasks">${draft.tasks.map((t, i) => `
         <div class="task"><span class="task-text">${esc(t.text)}</span><button class="icon-btn" data-del="${i}" aria-label="Retirer">✕</button></div>`).join('')}
       </div>
-      <div class="row" style="margin-top:8px">
-        <input id="f-task" class="grow" placeholder="ex. : Relire la théorie p. 45-52">
-        <button class="btn sm" id="f-add-task">Ajouter</button>
-      </div>
-      <label for="f-goal">Objectif d’exercices (facultatif)</label>
-      <input id="f-goal" type="number" inputmode="numeric" min="0" placeholder="ex. : 12" value="${esc(draft.exerciseGoal)}">
-    </div>
-
-    <div class="card">
-      <h3>Ta musique</h3>
-      <select id="f-sound">
-        <option value="none:">Silence</option>
-        ${d.playlists.length ? `<optgroup label="Mes listes de lecture">${d.playlists.map((p) => `<option value="playlist:${p.id}" ${draft.sound.type === 'playlist' && draft.sound.id === p.id ? 'selected' : ''}>▶ ${esc(p.name)}</option>`).join('')}</optgroup>` : ''}
-        ${sounds.CATEGORIES.map((c) => {
-          const items = allS.filter((s) => s.cat === c.id);
-          return items.length ? `<optgroup label="${esc(c.name)}">${items.map((s) => `<option value="sound:${s.id}" ${draft.sound.type === 'sound' && draft.sound.id === s.id ? 'selected' : ''}>${s.emoji} ${esc(s.name)}</option>`).join('')}</optgroup>` : '';
-        }).join('')}
-      </select>
-      <button class="btn sm ghost" id="f-preview" style="margin-top:8px">Écouter un aperçu</button>
-    </div>
-
-    <div class="card">
-      <h3>Rythme</h3>
-      <div class="chips" id="f-presets">
-        ${PRESETS.map((p) => `<span class="chip ${p.work === draft.workMin && p.brk === draft.breakMin ? 'active' : ''}" data-w="${p.work}" data-b="${p.brk}">${p.label}</span>`).join('')}
-      </div>
-      <div class="grid3" style="margin-top:6px">
+      <div class="row"><input id="f-task" class="grow" placeholder="Ajouter une tâche"><button class="btn sm" id="f-add-task">+</button></div>
+      <div class="grid2">
+        <div><label for="f-goal">Objectif d’exercices</label><input id="f-goal" type="number" inputmode="numeric" min="0" placeholder="—" value="${esc(draft.exerciseGoal)}"></div>
+        <div><label for="f-cycles">Nombre de blocs</label><input id="f-cycles" type="number" inputmode="numeric" min="1" max="12" value="${draft.cycles}"></div>
         <div><label for="f-work">Étude (min)</label><input id="f-work" type="number" inputmode="numeric" min="1" value="${draft.workMin}"></div>
         <div><label for="f-break">Pause (min)</label><input id="f-break" type="number" inputmode="numeric" min="1" value="${draft.breakMin}"></div>
-        <div><label for="f-cycles">Blocs</label><input id="f-cycles" type="number" inputmode="numeric" min="1" max="12" value="${draft.cycles}"></div>
       </div>
-      <p class="muted small" id="f-total"></p>
-      <label class="row" style="color:var(--text);margin-top:12px"><input type="checkbox" id="f-focus" ${draft.focusMode ? 'checked' : ''}> Mode focus (plein écran, écran allumé, sorties comptées)</label>
-    </div>
+      <label class="row" style="color:var(--text);margin-top:14px"><input type="checkbox" id="f-focus" ${draft.focusMode ? 'checked' : ''}> Mode focus</label>
+    </details>
 
-    <button class="btn primary big block" id="f-start">Lancer la séance</button>
-    <p class="muted small center" style="margin-top:10px">Astuce : mets ton téléphone en « Ne pas déranger » avant de lancer. ${focus.isStandalone() ? '' : 'Et installe Bulle sur ton écran d’accueil pour le vrai plein écran.'}</p>
+    <div class="start-wrap">
+      <button class="btn primary big block" id="f-start">Commencer</button>
+      <p class="muted small center" id="f-total"></p>
+    </div>
   `;
 
   const syncDraft = () => {
-    draft.examId = $('#f-exam').value;
     draft.title = $('#f-title').value;
     draft.exerciseGoal = $('#f-goal').value;
     const [type, id] = $('#f-sound').value.split(':');
@@ -133,11 +119,30 @@ function renderSetup() {
     draft.cycles = Math.min(12, Math.max(1, +$('#f-cycles').value || 1));
     draft.focusMode = $('#f-focus').checked;
     const total = draft.workMin * draft.cycles + draft.breakMin * (draft.cycles - 1);
-    $('#f-total').textContent = `Durée totale : ${fmtDuration(total * 60)} (${draft.cycles} × ${draft.workMin} min d’étude, pauses de ${draft.breakMin} min entre les blocs).`;
+    $('#f-total').textContent = `${draft.cycles} blocs · ${fmtDuration(total * 60)}`;
   };
   syncDraft();
   $$('input, select', viewEl).forEach((i) => i.addEventListener('change', syncDraft));
-  $$('#f-work, #f-break, #f-cycles', viewEl).forEach((i) => i.addEventListener('input', () => { syncDraft(); $$('#f-presets .chip').forEach((c) => c.classList.remove('active')); }));
+  $$('#f-work, #f-break, #f-cycles', viewEl).forEach((i) => i.addEventListener('change', () => { syncDraft(); renderSetup(); }));
+  $('#f-preset').onchange = (e) => {
+    const p = PRESETS[+e.target.value]; if (!p) return;
+    syncDraft(); draft.workMin = p.work; draft.breakMin = p.brk; renderSetup();
+  };
+  $('#f-exam').onchange = async (e) => {
+    syncDraft();
+    if (e.target.value === '__new') {
+      const ex = await editExamModal();
+      if (ex) draft.examId = ex.id;
+      renderSetup();
+    } else draft.examId = e.target.value;
+  };
+  $('#f-sound').addEventListener('change', () => {
+    // petit aperçu de 4 secondes quand on choisit un son
+    if (draft.sound.type === 'none') { sounds.stop(); return; }
+    sounds.startChoice(draft.sound);
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => { if (!store.get().activeSession) sounds.stop(); }, 4000);
+  });
 
   const addTask = () => {
     const v = $('#f-task').value.trim();
@@ -150,23 +155,10 @@ function renderSetup() {
   $('#f-add-task').onclick = addTask;
   $('#f-task').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTask(); } });
   $$('[data-del]', viewEl).forEach((b) => b.onclick = () => { syncDraft(); draft.tasks.splice(+b.dataset.del, 1); renderSetup(); });
-  $$('#f-presets .chip').forEach((c) => c.onclick = () => {
-    syncDraft(); draft.workMin = +c.dataset.w; draft.breakMin = +c.dataset.b; renderSetup();
-  });
-  $('#f-new-exam').onclick = async () => {
-    syncDraft();
-    const ex = await editExamModal();
-    if (ex) { draft.examId = ex.id; renderSetup(); }
-  };
-  $('#f-preview').onclick = () => {
-    syncDraft();
-    const st = sounds.state();
-    if (st.playing) { sounds.stop(); return; }
-    if (draft.sound.type === 'none') { toast('Choisis un son d’abord'); return; }
-    sounds.startChoice(draft.sound);
-  };
-  $('#f-start').onclick = () => { syncDraft(); startSession(); };
+  $('#f-start').onclick = () => { syncDraft(); clearTimeout(previewTimer); startSession(); };
 }
+let previewTimer = null;
+
 
 // ======================================================================
 // Démarrage
@@ -255,26 +247,24 @@ function renderRunning() {
   if (!s) return renderSetup();
   setTitle(s.title);
   if (s.focusMode && !focus.isActive()) enterFocus();
-  const exam = s.examId ? store.examById(s.examId) : null;
   const isBreak = s.phase === 'break' || s.phase === 'longbreak';
   const idea = store.settings().breakIdeas[(s.cycle - 1) % store.settings().breakIdeas.length];
-  const sndName = s.sound.type === 'sound' ? sounds.soundById(s.sound.id)?.name : s.sound.type === 'playlist' ? store.get().playlists.find((p) => p.id === s.sound.id)?.name : '';
+  const hasSound = s.sound.type !== 'none';
   const sndState = sounds.state();
+  const doneTasks = s.tasks.filter((t) => t.done).length;
 
   viewEl.innerHTML = `
-    <div class="row between" style="margin-bottom:6px">
-      <div class="grow">
-        <div style="font-weight:700">${esc(s.title)}</div>
-        <div class="muted small">${exam ? esc(exam.name) : 'Séance libre'}${sndName ? ` · ♫ ${esc(sndName)}` : ''}</div>
-      </div>
-      ${sndName ? `<button class="icon-btn" id="r-sound" aria-label="Son">${sndState.playing ? '🔊' : '🔈'}</button>` : ''}
+    <div class="run-top">
+      <button class="icon-btn" id="r-focus" aria-label="Plein écran">${s.focusMode ? '⤡' : '⤢'}</button>
+      <span class="muted small run-title">${esc(s.title)}</span>
+      ${hasSound ? `<button class="icon-btn" id="r-sound" aria-label="Son">${sndState.playing ? '🔊' : '🔇'}</button>` : '<span style="width:42px"></span>'}
     </div>
     <div id="run-banner" class="banner ${bannerMsg ? '' : 'hidden'}">${esc(bannerMsg)}</div>
 
     <div class="timer-wrap">
       <div class="ring ${isBreak ? 'break' : ''} ${s.pausedAt ? 'paused' : ''}" id="r-ring">
-        <svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="54" fill="none" stroke-width="8"/>
-        <circle class="prog" id="r-prog" cx="60" cy="60" r="54" fill="none" stroke-width="8" stroke-dasharray="339.3" stroke-dashoffset="0"/></svg>
+        <svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="54" fill="none" stroke-width="5"/>
+        <circle class="prog" id="r-prog" cx="60" cy="60" r="54" fill="none" stroke-width="5" stroke-dasharray="339.3" stroke-dashoffset="0"/></svg>
         <div class="inner">
           <div class="time" id="r-time">--:--</div>
           <div class="phase" id="r-phase">${s.pausedAt ? 'En pause' : phaseLabel(s)}</div>
@@ -282,40 +272,21 @@ function renderRunning() {
       </div>
     </div>
 
-    ${isBreak ? `<div class="banner teal"><b>Pendant ta pause :</b> ${esc(idea)}<br><span class="small muted">À la fin, je vais te demander d’écrire quelques notes pour réveiller ton cerveau.</span></div>` : ''}
+    ${isBreak ? `<p class="center muted break-idea">${esc(idea)}</p>` : ''}
 
-    <div class="row ${s.phase === 'return' ? 'hidden' : ''}" style="margin:14px 0">
+    <div class="controls ${s.phase === 'return' ? 'hidden' : ''}">
+      <button class="round" id="r-end" aria-label="Terminer">■</button>
       ${s.pausedAt
-        ? '<button class="btn primary grow" id="r-resume">▶ Reprendre</button>'
-        : '<button class="btn grow" id="r-pause">⏸ Pause</button>'}
-      ${s.phase === 'work' ? '<button class="btn ghost grow" id="r-skip">Prendre ma pause</button>' : '<button class="btn ghost grow" id="r-skip">Finir la pause</button>'}
+        ? '<button class="round main" id="r-resume" aria-label="Reprendre">▶</button>'
+        : '<button class="round main" id="r-pause" aria-label="Pause">❚❚</button>'}
+      <button class="round" id="r-skip" aria-label="${s.phase === 'work' ? 'Prendre ma pause' : 'Finir la pause'}">⏭</button>
     </div>
 
-    <div class="card">
-      <div class="row between"><h3>Exercices faits</h3>${s.exerciseGoal ? `<span class="pill accent">objectif ${s.exerciseGoal}</span>` : ''}</div>
-      <div class="counter" style="margin-top:6px">
-        <button class="btn" id="r-ex-minus" aria-label="Retirer un exercice">−</button>
-        <b id="r-ex">${s.exercisesDone}</b>
-        <button class="btn primary" id="r-ex-plus" aria-label="Ajouter un exercice">+</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>À faire</h3>
-      ${s.tasks.length ? s.tasks.map((t) => `
-        <label class="task ${t.done ? 'done' : ''}" style="margin:0;color:var(--text)"><input type="checkbox" data-task="${t.id}" ${t.done ? 'checked' : ''}><span class="task-text">${esc(t.text)}</span></label>`).join('') : '<p class="muted small">Aucune tâche. Ajoute-en une si tu veux.</p>'}
-      <div class="row" style="margin-top:8px"><input id="r-task" class="grow" placeholder="Ajouter une tâche"><button class="btn sm" id="r-add-task">+</button></div>
-    </div>
-
-    <div class="grid3">
-      <div class="stat"><b id="r-work">${fmtDuration(s.workSec)}</b><span>étude</span></div>
-      <div class="stat"><b>${s.leaves}</b><span>sorties</span></div>
-      <div class="stat"><b>${s.notes.length}</b><span>notes</span></div>
-    </div>
-
-    <button class="btn danger block" id="r-end" style="margin-top:16px">Terminer la séance</button>
-    ${s.focusMode ? '' : '<button class="btn ghost block" id="r-focus" style="margin-top:8px">Activer le mode focus</button>'}
-    ${s.focusMode ? `<button class="btn ghost block small" id="r-exit-focus" style="margin-top:8px">Quitter le plein écran</button>` : ''}
+    ${isBreak ? '' : `
+    <div class="run-bottom">
+      <button class="ex-btn" id="r-ex-plus"><b id="r-ex">${s.exercisesDone}</b><span>exercice${s.exercisesDone > 1 ? 's' : ''}${s.exerciseGoal ? ` / ${s.exerciseGoal}` : ''}</span><i>＋</i></button>
+      <button class="link-btn" id="r-tasks">Tâches${s.tasks.length ? ` ${doneTasks}/${s.tasks.length}` : ''}</button>
+    </div>`}
   `;
 
   const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
@@ -330,30 +301,20 @@ function renderRunning() {
   on('#r-skip', () => advancePhase(true));
   on('#r-ex-plus', () => {
     store.update((d) => { d.activeSession.exercisesDone++; d.activeSession.exerciseLog.push(Date.now()); });
-    $('#r-ex').textContent = store.get().activeSession.exercisesDone;
     const a = store.get().activeSession;
+    $('#r-ex').textContent = a.exercisesDone;
     if (a.exerciseGoal && a.exercisesDone === a.exerciseGoal) toast('Objectif atteint 🎉');
     if (navigator.vibrate) navigator.vibrate(30);
   });
-  on('#r-ex-minus', () => {
-    store.update((d) => { const a = d.activeSession; if (a.exercisesDone > 0) { a.exercisesDone--; a.exerciseLog.pop(); } });
-    $('#r-ex').textContent = store.get().activeSession.exercisesDone;
-  });
-  $$('[data-task]', viewEl).forEach((c) => c.onchange = () => {
-    store.update((d) => { const t = d.activeSession.tasks.find((x) => x.id === c.dataset.task); t.done = c.checked; t.doneAt = c.checked ? Date.now() : null; });
-    renderRunning();
-  });
-  const addTask = () => {
-    const v = $('#r-task').value.trim(); if (!v) return;
-    store.update((d) => { d.activeSession.tasks.push({ id: store.uid(), text: v, done: false }); });
-    renderRunning();
-  };
-  on('#r-add-task', addTask);
-  $('#r-task').addEventListener('keydown', (e) => { if (e.key === 'Enter') addTask(); });
+  on('#r-tasks', tasksSheet);
   on('#r-end', endSessionFlow);
   on('#r-sound', () => { const st = sounds.state(); if (!st.sound) sounds.startChoice(s.sound); else sounds.toggle(); renderRunning(); });
-  on('#r-focus', async () => { store.update((d) => { d.activeSession.focusMode = true; }); await enterFocus(); renderRunning(); });
-  on('#r-exit-focus', async () => { store.update((d) => { d.activeSession.focusMode = false; }); await focus.exit(); renderRunning(); });
+  on('#r-focus', async () => {
+    const want = !s.focusMode;
+    store.update((d) => { d.activeSession.focusMode = want; });
+    if (want) await enterFocus(); else await focus.exit();
+    renderRunning();
+  });
 
   lastTick = Date.now();
   clearInterval(tickTimer);
@@ -361,6 +322,41 @@ function renderRunning() {
   tick();
   if (s.phase === 'return') afterBreakModal();
 }
+
+// Feuille des tâches + correction du compteur, ouverte seulement quand on la demande.
+function tasksSheet() {
+  const draw = (m) => {
+    const s = store.get().activeSession;
+    m.querySelector('#t-list').innerHTML = s.tasks.length ? s.tasks.map((t) => `
+      <label class="task ${t.done ? 'done' : ''}" style="margin:0;color:var(--text)"><input type="checkbox" data-task="${t.id}" ${t.done ? 'checked' : ''}><span class="task-text">${esc(t.text)}</span></label>`).join('') : '<p class="muted small">Aucune tâche.</p>';
+    m.querySelectorAll('[data-task]').forEach((c) => c.onchange = () => {
+      store.update((d) => { const t = d.activeSession.tasks.find((x) => x.id === c.dataset.task); t.done = c.checked; t.doneAt = c.checked ? Date.now() : null; });
+      draw(m);
+    });
+  };
+  modal(`
+    <h3>Tâches</h3>
+    <div id="t-list"></div>
+    <div class="row" style="margin-top:8px"><input id="t-new" class="grow" placeholder="Ajouter une tâche" data-noautofocus="1"><button class="btn sm" id="t-add">+</button></div>
+    <button class="link-btn" id="t-minus" style="margin-top:14px">Retirer un exercice du compteur</button>
+    <div class="actions"><button class="btn primary" data-a="ok">OK</button></div>`,
+  (m, close) => {
+    draw(m);
+    const add = () => {
+      const v = m.querySelector('#t-new').value.trim(); if (!v) return;
+      store.update((d) => { d.activeSession.tasks.push({ id: store.uid(), text: v, done: false }); });
+      m.querySelector('#t-new').value = ''; draw(m);
+    };
+    m.querySelector('#t-add').onclick = add;
+    m.querySelector('#t-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+    m.querySelector('#t-minus').onclick = () => {
+      store.update((d) => { const a = d.activeSession; if (a.exercisesDone > 0) { a.exercisesDone--; a.exerciseLog.pop(); } });
+      toast(`${store.get().activeSession.exercisesDone} exercice(s)`);
+    };
+    m.querySelector('[data-a=ok]').onclick = () => close();
+  }).then(() => renderRunning());
+}
+
 
 // Comptabilise le temps et change de phase quand le chrono arrive à zéro.
 function tick() {

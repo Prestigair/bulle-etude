@@ -68,58 +68,48 @@ export function render(el, params = []) {
   const d = store.get();
   const g = globalStats();
   const upcoming = d.exams.filter((e) => e.grade == null || e.grade === '').sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
-  const graded = d.exams.filter((e) => e.grade != null && e.grade !== '');
+  const graded = d.exams.filter((e) => e.grade != null && e.grade !== '').sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const points = graded.map((e) => ({ x: examStats(e.id).hours, y: +e.grade, label: e.name }));
 
   el.innerHTML = `
-    <div class="grid2">
-      <div class="stat"><b>${fmtDuration(g.weekSec)}</b><span>cette semaine</span></div>
-      <div class="stat"><b>${g.streak} 🔥</b><span>jours de suite</span></div>
-      <div class="stat"><b>${g.exercises}</b><span>exercices au total</span></div>
-      <div class="stat"><b>${g.focusAvg ? g.focusAvg.toFixed(1) + ' ★' : '—'}</b><span>concentration moy.</span></div>
-    </div>
+    <div class="big-stat"><b>${fmtDuration(g.weekSec)}</b><span>cette semaine${g.streak ? ` · ${g.streak} jour${g.streak > 1 ? 's' : ''} de suite 🔥` : ''}</span></div>
 
-    <h2>14 derniers jours</h2>
-    <div class="card tight">${bars(last14((k) => g.perDay[k] || 0), { fmt: (v) => `${v}` })}
-      <div class="legend"><span><i style="background:var(--accent)"></i>minutes d’étude</span><span>${g.leavesPerHour.toFixed(1)} sorties de la bulle / heure</span></div>
-    </div>
+    <div class="row between" style="margin-top:18px"><h2 style="margin:0">Examens</h2><button class="icon-btn" id="t-add" aria-label="Ajouter un examen">＋</button></div>
+    ${upcoming.length || graded.length ? '' : '<p class="muted small">Ajoute tes examens pour voir ton temps d’étude par examen.</p>'}
+    ${upcoming.map(examRow).join('')}
+    ${graded.map(examRow).join('')}
 
-    <div class="row between"><h2>Examens</h2><button class="btn sm primary" id="t-add">+ Examen</button></div>
-    ${upcoming.length ? upcoming.map(examCard).join('') : '<div class="empty"><span class="big">🗓️</span>Ajoute tes examens pour suivre ton temps d’étude par examen.</div>'}
-
-    ${graded.length ? `
-      <h2>Temps d’étude vs note</h2>
-      <div class="card tight">
-        ${scatter(points, { xLabel: 'heures étudiées', yLabel: 'note %' })}
-        <p class="muted small">${insight(points)}</p>
+    <details class="more" style="margin-top:22px">
+      <summary>Plus de détails</summary>
+      <h2>14 derniers jours</h2>
+      <div class="card tight">${bars(last14((k) => g.perDay[k] || 0), { fmt: (v) => `${v}` })}
+        <div class="legend"><span>minutes d’étude par jour</span></div>
       </div>
-      ${graded.sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(examCard).join('')}` : ''}
-
-    <h2>Dernières séances</h2>
-    ${d.sessions.length ? [...d.sessions].reverse().slice(0, 15).map(sessionRow).join('') : '<p class="muted">Aucune séance encore. Lance-en une dans l’onglet Séance.</p>'}
+      <div class="grid3">
+        <div class="stat"><b>${g.exercises}</b><span>exercices</span></div>
+        <div class="stat"><b>${g.focusAvg ? g.focusAvg.toFixed(1) + '★' : '—'}</b><span>concentration</span></div>
+        <div class="stat"><b>${g.leavesPerHour.toFixed(1)}</b><span>sorties / h</span></div>
+      </div>
+      ${points.length ? `
+        <h2>Temps d’étude vs note</h2>
+        <div class="card tight">${scatter(points, { xLabel: 'heures étudiées', yLabel: 'note %' })}<p class="muted small">${insight(points)}</p></div>` : ''}
+      <h2>Dernières séances</h2>
+      ${d.sessions.length ? [...d.sessions].reverse().slice(0, 15).map(sessionRow).join('') : '<p class="muted small">Aucune séance encore.</p>'}
+    </details>
   `;
   $('#t-add').onclick = async () => { if (await editExamModal()) render(el); };
   $$('[data-exam]', el).forEach((c) => c.onclick = () => { location.hash = `#/suivi/examen/${c.dataset.exam}`; });
   $$('[data-session]', el).forEach((c) => c.onclick = () => sessionModal(c.dataset.session));
 }
 
-function examCard(e) {
+function examRow(e) {
   const st = examStats(e.id);
   const dleft = daysUntil(e.date);
   const has = e.grade != null && e.grade !== '';
-  const badge = has
+  const right = has
     ? `<span class="pill ${+e.grade >= (+e.targetGrade || 60) ? 'ok' : 'danger'}">${e.grade} %</span>`
-    : dleft == null ? '' : dleft < 0 ? '<span class="pill warn">note à entrer</span>' : `<span class="pill ${dleft <= 3 ? 'danger' : dleft <= 7 ? 'warn' : 'accent'}">J-${dleft}</span>`;
-  return `
-    <div class="card clickable" data-exam="${e.id}">
-      <div class="row between"><h3 class="grow">${esc(e.name)}</h3>${badge}</div>
-      <div class="muted small">${esc(e.course || '')}${e.date ? ` · ${fmtDate(e.date + 'T12:00', { day: 'numeric', month: 'long' })}` : ''}${e.targetGrade ? ` · visé ${e.targetGrade} %` : ''}</div>
-      <div class="grid3" style="margin-top:10px">
-        <div class="stat"><b>${st.hours.toFixed(1)} h</b><span>étude</span></div>
-        <div class="stat"><b>${st.count}</b><span>séances</span></div>
-        <div class="stat"><b>${st.exercises}</b><span>exercices</span></div>
-      </div>
-    </div>`;
+    : dleft == null ? '' : dleft < 0 ? '<span class="pill warn">note ?</span>' : `<span class="pill ${dleft <= 3 ? 'danger' : dleft <= 7 ? 'warn' : 'accent'}">J-${dleft}</span>`;
+  return `<div class="list-row" data-exam="${e.id}"><div class="grow"><div>${esc(e.name)}</div><div class="sub">${st.hours.toFixed(1)} h d’étude</div></div>${right}</div>`;
 }
 
 function insight(points) {
@@ -199,8 +189,12 @@ function renderExam(el, id) {
     <div class="grid3">
       <div class="stat"><b>${st.hours.toFixed(1)} h</b><span>étude</span></div>
       <div class="stat"><b>${st.count}</b><span>séances</span></div>
-      <div class="stat"><b>${st.days}</b><span>jours différents</span></div>
       <div class="stat"><b>${st.exercises}</b><span>exercices</span></div>
+    </div>
+    <details class="more">
+    <summary>Toutes les stats</summary>
+    <div class="grid3" style="margin-top:8px">
+      <div class="stat"><b>${st.days}</b><span>jours différents</span></div>
       <div class="stat"><b>${st.exPerHour.toFixed(1)}</b><span>exercices / h</span></div>
       <div class="stat"><b>${st.focusAvg ? st.focusAvg.toFixed(1) + '★' : '—'}</b><span>concentration</span></div>
       <div class="stat"><b>${st.leaves}</b><span>sorties de bulle</span></div>
@@ -211,13 +205,13 @@ function renderExam(el, id) {
       <div class="stat"><b>${st.reviewsDone}/${st.reviewsTotal}</b><span>révisions faites</span></div>
     </div>
     ${has && avgPerHour ? `<p class="muted small" style="margin-top:8px">Sur tes autres examens, tu fais en moyenne ${avgPerHour.toFixed(1)} points par heure d’étude.</p>` : ''}
-
     <h2>Étude par jour (14 derniers jours)</h2>
     <div class="card tight">${bars(last14((k) => perDay[k] || 0))}</div>
 
     <h2>Séances pour cet examen</h2>
     ${st.sessions.length ? [...st.sessions].reverse().map(sessionRow).join('') : '<p class="muted">Aucune séance liée à cet examen pour l’instant.</p>'}
-    <button class="btn danger block" id="x-del" style="margin-top:16px">Supprimer l’examen</button>
+    <button class="link-btn" id="x-del" style="margin-top:16px;color:var(--danger)">Supprimer l’examen</button>
+    </details>
   `;
   $('#x-edit').onclick = async () => { if (await editExamModal(e)) renderExam(el, id); };
   const g = $('#x-grade'); if (g) g.onclick = async () => { if (await editExamModal(e, { gradeOnly: true })) renderExam(el, id); };

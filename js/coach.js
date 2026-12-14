@@ -185,46 +185,37 @@ export function render(el, params = []) {
 }
 export function leave() { speech.stopListening(); speech.stopSpeaking(); handsFreeActive = false; }
 
+let homeTab = 'chats';
 function renderHome() {
   setTitle('Coach');
   const d = store.get();
   const due = dueReviews();
   const noKey = !d.settings.apiKey;
   viewEl.innerHTML = `
-    ${noKey ? `<div class="banner">Le coach a besoin d’une clé API Claude pour fonctionner. <a href="#/reglages">Ajoute-la dans les Réglages</a>.</div>` : ''}
-    <button class="btn primary big block" id="c-new">Nouvelle séance avec le coach</button>
-    <p class="muted small center" style="margin-top:6px">Il t’aide à trouver, il ne fait pas à ta place.</p>
+    ${noKey ? `<p class="banner small">Ajoute ta clé API dans <a href="#/reglages">Réglages</a> pour activer le coach.</p>` : ''}
+    <button class="btn primary big block" id="c-new">Commencer avec le coach</button>
+    ${due.length ? `<button class="btn teal block" id="c-quiz" style="margin-top:10px">🔁 ${due.length} question${due.length > 1 ? 's' : ''} à revoir</button>` : ''}
 
-    ${due.length ? `
-      <div class="card" style="border-color:var(--accent2)">
-        <div class="row between"><h3>🔁 ${due.length} question${due.length > 1 ? 's' : ''} à revoir aujourd’hui</h3></div>
-        <p class="muted small">Des numéros où tu as eu de la misère. Les refaire maintenant, c’est ce qui fait que ça reste pour l’examen.</p>
-        <button class="btn teal block" id="c-quiz">Me quizzer (${Math.min(due.length, 8)})</button>
-      </div>` : ''}
+    <div class="seg" style="margin-top:22px">
+      <button data-tab="chats" class="${homeTab === 'chats' ? 'active' : ''}">Conversations</button>
+      <button data-tab="docs" class="${homeTab === 'docs' ? 'active' : ''}">Documents</button>
+    </div>
 
-    <div class="row between"><h2>Mes documents</h2><button class="btn sm" id="c-add-doc">+ Ajouter</button></div>
-    <p class="muted small" style="margin-top:-4px">Cahier de théorie, feuilles d’exercices : prends-les en photo (ou PDF). Le coach les lit une fois et s’en sert ensuite.</p>
-    ${d.materials.length ? d.materials.slice().reverse().map((m) => {
-      const done = m.pages.filter((p) => p.status === 'done').length;
-      const exam = m.examId ? store.examById(m.examId) : null;
-      return `<div class="card tight clickable" data-doc="${m.id}">
-        <div class="row between"><b class="grow">${m.kind === 'exercices' ? '📝' : '📘'} ${esc(m.name)}</b>
-        <span class="pill ${done === m.pages.length ? 'ok' : 'warn'}">${done}/${m.pages.length} lu${done > 1 ? 's' : ''}</span></div>
-        <div class="muted small">${exam ? esc(exam.name) : 'Sans examen'} · ${fmtDate(m.createdAt)}</div></div>`;
-    }).join('') : '<div class="empty"><span class="big">📸</span>Aucun document encore.</div>'}
-
-    <h2>Conversations</h2>
-    ${d.chats.length ? d.chats.slice().reverse().map((c) => {
-      const exam = c.examId ? store.examById(c.examId) : null;
-      const last = c.messages[c.messages.length - 1];
-      return `<div class="card tight clickable" data-chat="${c.id}">
-        <div class="row between"><b class="grow">${c.quiz ? '🔁 ' : ''}${esc(c.title)}</b><span class="muted small">${fmtDate(last?.at || c.createdAt)}</span></div>
-        <div class="muted small">${exam ? esc(exam.name) + ' · ' : ''}${c.messages.filter((m) => m.role === 'user').length} message(s)</div></div>`;
-    }).join('') : '<p class="muted">Aucune conversation.</p>'}
+    ${homeTab === 'chats'
+      ? (d.chats.length ? d.chats.slice().reverse().map((c) => {
+          const last = c.messages[c.messages.length - 1];
+          return `<div class="list-row" data-chat="${c.id}"><div class="grow">${c.quiz ? '🔁 ' : ''}${esc(c.title)}</div><span class="sub">${fmtDate(last?.at || c.createdAt)}</span></div>`;
+        }).join('') : '<p class="muted center small" style="padding:20px 0">Aucune conversation.</p>')
+      : `${d.materials.slice().reverse().map((m) => {
+          const done = m.pages.filter((p) => p.status === 'done').length;
+          return `<div class="list-row" data-doc="${m.id}"><div class="grow">${m.kind === 'exercices' ? '📝' : '📘'} ${esc(m.name)}</div><span class="sub">${done < m.pages.length ? `${done}/${m.pages.length}` : `${m.pages.length} p.`}</span></div>`;
+        }).join('')}
+        <button class="btn ghost block" id="c-add-doc" style="margin-top:14px">+ Ajouter un cahier ou des exercices</button>`}
   `;
   $('#c-new').onclick = newChatModal;
-  $('#c-add-doc').onclick = addDocModal;
+  $('#c-add-doc')?.addEventListener('click', addDocModal);
   $('#c-quiz')?.addEventListener('click', startQuiz);
+  $$('[data-tab]', viewEl).forEach((b) => b.onclick = () => { homeTab = b.dataset.tab; renderHome(); });
   $$('[data-doc]', viewEl).forEach((c) => c.onclick = () => { location.hash = `#/coach/doc/${c.dataset.doc}`; });
   $$('[data-chat]', viewEl).forEach((c) => c.onclick = () => { location.hash = `#/coach/chat/${c.dataset.chat}`; });
 }
@@ -414,21 +405,18 @@ async function renderChat(id) {
   if (!chat) { location.hash = '#/coach'; return; }
   setTitle(chat.title);
   const st = store.settings();
-  const lang = speech.langById(st.coachLang);
-  const mats = store.get().materials.filter((m) => chat.materialIds?.includes(m.id));
   const quick = chat.quiz
     ? ['Je sais pas, un indice ?', 'Question suivante']
-    : ['💡 Un indice', '✍️ Voici ma tentative :', '✅ Vérifie ma réponse :', '📘 Explique-moi la notion', '🔁 Quiz-moi sur ce chapitre'];
+    : ['💡 Un indice', '✍️ Voici ma tentative :', '📘 Explique-moi la notion'];
 
   viewEl.innerHTML = `
-    <div class="row between" style="margin-bottom:8px">
+    <div class="row between" style="margin-bottom:4px">
       <a href="#/coach" class="small">← Coach</a>
-      <div class="row">
-        <button class="btn sm ${st.speakReplies ? 'teal' : 'ghost'}" id="ch-speak" title="Lire les réponses à voix haute">${st.speakReplies ? '🔊 Voix' : '🔈 Voix'}</button>
-        ${speech.canListen ? `<button class="btn sm ${handsFreeActive ? 'teal' : 'ghost'}" id="ch-hands" title="Conversation à voix haute, sans toucher">🎙️ Mains libres</button>` : ''}
+      <div class="row" style="gap:4px">
+        <button class="icon-btn" id="ch-speak" title="Lire les réponses à voix haute" style="opacity:${st.speakReplies ? 1 : 0.45}">🔊</button>
+        ${speech.canListen ? `<button class="icon-btn" id="ch-hands" title="Mains libres" style="opacity:${handsFreeActive ? 1 : 0.45}">🎙️</button>` : ''}
       </div>
     </div>
-    <p class="muted small" style="margin:0 0 10px">${lang.name}${mats.length ? ` · ${mats.length} document${mats.length > 1 ? 's' : ''} : ${mats.map((m) => esc(m.name)).join(', ')}` : ' · sans document'}</p>
     <div class="chat" id="ch-list"></div>
     <div class="composer">
       <div class="composer-inner">
@@ -469,11 +457,12 @@ async function renderChat(id) {
     e.target.value = '';
     drawThumbs();
   };
-  $('#ch-speak').onclick = () => { store.update((d) => { d.settings.speakReplies = !d.settings.speakReplies; }); if (!store.settings().speakReplies) speech.stopSpeaking(); renderChat(id); };
+  $('#ch-speak').onclick = () => { store.update((d) => { d.settings.speakReplies = !d.settings.speakReplies; }); if (!store.settings().speakReplies) speech.stopSpeaking(); toast(store.settings().speakReplies ? 'Lecture à voix haute activée' : 'Lecture à voix haute coupée'); renderChat(id); };
   $('#ch-hands')?.addEventListener('click', () => {
     handsFreeActive = !handsFreeActive;
     if (handsFreeActive) { store.update((d) => { d.settings.speakReplies = true; }); startListening(id); }
     else { speech.stopListening(); }
+    toast(handsFreeActive ? 'Mains libres : parle, il te répond à voix haute' : 'Mains libres coupé');
     renderChat(id);
   });
   $('#ch-mic')?.addEventListener('click', () => {

@@ -11,48 +11,45 @@ export function render(el) {
   setTitle('Sons');
   const d = store.get();
   const st = sounds.state();
+  const cats = [...sounds.CATEGORIES, { id: 'listes', name: 'Listes' }];
   const list = sounds.allSounds().filter((s) => s.cat === cat);
 
   el.innerHTML = `
-    <div class="card tight">
-      <div class="row">
-        <span>🔈</span><input type="range" id="s-vol" min="0" max="1" step="0.01" value="${d.settings.volume}" class="grow" aria-label="Volume"><span>🔊</span>
+    <div class="chips" id="s-cats">${cats.map((c) => `<span class="chip ${c.id === cat ? 'active' : ''}" data-cat="${c.id}">${esc(c.name)}</span>`).join('')}</div>
+    ${cat === 'ondes' ? '<p class="muted small">Avec écouteurs seulement.</p>' : ''}
+
+    ${cat === 'listes' ? `
+      <div style="margin-top:10px">
+      ${d.playlists.map((p) => `
+        <div class="list-row" data-play-pl="${p.id}">
+          <div class="grow"><div>${st.playlist?.name === p.name ? '▶ ' : ''}${esc(p.name)}</div><div class="sub">${p.items.length} son${p.items.length > 1 ? 's' : ''}</div></div>
+          <button class="icon-btn" data-edit-pl="${p.id}" aria-label="Modifier">✎</button>
+        </div>`).join('')}
       </div>
-      ${st.sound ? `<div class="row between" style="margin-top:6px"><span class="small">${st.playing ? 'En lecture' : 'En pause'} : <b>${esc(st.sound.name)}</b>${st.playlist ? ` · liste « ${esc(st.playlist.name)} » (${st.playlist.index + 1}/${st.playlist.total})` : ''}</span><button class="btn sm ghost" id="s-stop">Arrêter</button></div>` : ''}
-    </div>
-
-    <div class="chips" id="s-cats">${sounds.CATEGORIES.map((c) => `<span class="chip ${c.id === cat ? 'active' : ''}" data-cat="${c.id}">${esc(c.name)}</span>`).join('')}</div>
-
-    ${cat === 'ondes' ? '<p class="banner info small">Les ondes binaurales ne marchent qu’avec des écouteurs : chaque oreille reçoit une fréquence différente. Les effets sur la concentration varient selon les gens, teste ce qui marche pour toi.</p>' : ''}
-    ${cat === 'musique' ? '<p class="banner info small">Le catalogue de musique sous licence et les pistes IA arrivent plus tard. En attendant, importe tes propres fichiers dans « Mes fichiers ».</p>' : ''}
-
-    <div class="sound-grid" style="margin-top:10px">
+      <button class="btn ghost block" id="s-new-pl" style="margin-top:14px">+ Nouvelle liste</button>` : `
+    <div class="sound-grid" style="margin-top:12px">
       ${list.map((s) => `
         <div class="sound ${st.sound?.id === s.id ? 'playing' : ''} ${s.remote ? 'locked' : ''}" data-sound="${s.id}">
           ${s.remote ? '<span class="pill badge">Bientôt</span>' : st.sound?.id === s.id ? `<span class="pill ok badge">${st.playing ? '▶' : '⏸'}</span>` : ''}
           <span class="emoji">${s.emoji}</span>
-          <div><div class="name">${esc(s.name)}</div><div class="desc">${esc(s.desc)}</div></div>
+          <div class="name">${esc(s.name)}</div>
         </div>`).join('')}
-      ${cat === 'mes' ? `<label class="sound" style="align-items:center;justify-content:center;text-align:center;margin:0;color:var(--text)"><span class="emoji">＋</span><span class="name">Importer un son</span><span class="desc">mp3, m4a, wav…</span><input type="file" id="s-import" accept="audio/*" multiple hidden></label>` : ''}
-    </div>
+      ${cat === 'mes' ? `<label class="sound" style="align-items:center;justify-content:center;text-align:center;margin:0;color:var(--text)"><span class="emoji">＋</span><span class="name">Importer</span><input type="file" id="s-import" accept="audio/*" multiple hidden></label>` : ''}
+    </div>`}
 
-    <div class="row between"><h2>Mes listes de lecture</h2><button class="btn sm" id="s-new-pl">+ Liste</button></div>
-    ${d.playlists.length ? d.playlists.map((p) => `
-      <div class="card tight">
-        <div class="row between">
-          <div class="grow"><b>${esc(p.name)}</b><div class="muted small">${p.items.map((i) => esc(sounds.soundById(i.soundId)?.name || '?') + ` (${i.minutes} min)`).join(' → ')}</div></div>
-          <button class="btn sm primary" data-play-pl="${p.id}">▶</button>
-          <button class="icon-btn" data-edit-pl="${p.id}" aria-label="Modifier">✎</button>
-        </div>
-      </div>`).join('') : '<p class="muted small">Enchaîne plusieurs sons, ex. : 25 min de pluie puis 25 min d’ondes bêta. Tu pourras la choisir en créant une séance.</p>'}
+    ${st.sound ? `
+      <div class="card tight" style="margin-top:18px">
+        <div class="row"><span class="grow small">${esc(st.sound.name)}</span><button class="icon-btn" id="s-stop" aria-label="Arrêter">■</button></div>
+        <input type="range" id="s-vol" min="0" max="1" step="0.01" value="${d.settings.volume}" aria-label="Volume">
+      </div>` : ''}
   `;
 
-  $('#s-vol').oninput = (e) => sounds.setVolume(+e.target.value);
+  $('#s-vol')?.addEventListener('input', (e) => sounds.setVolume(+e.target.value));
   $('#s-stop')?.addEventListener('click', () => { sounds.stop(); render(el); });
   $$('[data-cat]', el).forEach((c) => c.onclick = () => { cat = c.dataset.cat; render(el); });
   $$('[data-sound]', el).forEach((c) => c.onclick = async () => {
     const s = sounds.soundById(c.dataset.sound);
-    if (s.remote) { toast('Ce son arrive avec le catalogue sous licence.'); return; }
+    if (s.remote) { toast('Arrive avec le catalogue de musique.'); return; }
     const cur = sounds.state();
     if (cur.sound?.id === s.id) sounds.toggle(); else await sounds.play(s.id);
     render(el);
@@ -62,11 +59,14 @@ export function render(el) {
       const blobId = await store.putBlob(f);
       store.update((d2) => { d2.customSounds.push({ id: 'file-' + store.uid(), name: f.name.replace(/\.[^.]+$/, ''), blobId }); });
     }
-    toast('Ajouté à Mes fichiers');
+    toast('Ajouté');
     render(el);
   });
-  $('#s-new-pl').onclick = () => editPlaylist();
-  $$('[data-play-pl]', el).forEach((b) => b.onclick = () => { sounds.playPlaylist(d.playlists.find((p) => p.id === b.dataset.playPl)); render(el); });
+  $('#s-new-pl')?.addEventListener('click', () => editPlaylist());
+  $$('[data-play-pl]', el).forEach((b) => b.onclick = (e) => {
+    if (e.target.closest('[data-edit-pl]')) return;
+    sounds.playPlaylist(d.playlists.find((p) => p.id === b.dataset.playPl)); render(el);
+  });
   $$('[data-edit-pl]', el).forEach((b) => b.onclick = () => editPlaylist(d.playlists.find((p) => p.id === b.dataset.editPl)));
 }
 
