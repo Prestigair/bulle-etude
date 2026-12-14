@@ -132,6 +132,16 @@ function sessionRow(s) {
     </div>`;
 }
 
+function topicsHtml(s) {
+  const log = s.topicLog || [];
+  if (log.length < 1) return '';
+  const end = s.endedAt || Date.now();
+  const per = {};
+  log.forEach((t, i) => { const until = i + 1 < log.length ? log[i + 1].at : end; per[t.text] = (per[t.text] || 0) + (until - t.at) / 1000; });
+  const rows = Object.entries(per).sort((a, b) => b[1] - a[1]);
+  return `<h3>Sur quoi tu as étudié</h3>${rows.map(([t, sec]) => `<div class="task"><span class="task-text">${esc(t)}</span><span class="muted small">${fmtDuration(sec)}</span></div>`).join('')}<div style="height:10px"></div>`;
+}
+
 function sessionModal(id) {
   const s = store.get().sessions.find((x) => x.id === id);
   if (!s) return;
@@ -147,6 +157,7 @@ function sessionModal(id) {
       <div class="stat"><b>${s.leaves}</b><span>sorties</span></div>
       <div class="stat"><b>${fmtDuration(s.awaySec)}</b><span>hors bulle</span></div>
     </div>
+    ${topicsHtml(s)}
     ${s.tasks.length ? `<h3>Tâches</h3>${s.tasks.map((t) => `<div class="task ${t.done ? 'done' : ''}"><span>${t.done ? '✔' : '○'}</span><span class="task-text">${esc(t.text)}</span></div>`).join('')}` : ''}
     ${s.notes.length ? `<h3 style="margin-top:12px">Notes de retour de pause</h3>${s.notes.map((n) => `<div class="card tight"><div class="muted small">${esc(n.prompt)}</div><div style="white-space:pre-wrap">${esc(n.text)}</div></div>`).join('')}` : ''}
     ${s.comment ? `<h3 style="margin-top:12px">Bilan</h3><p style="white-space:pre-wrap">${esc(s.comment)}</p>` : ''}

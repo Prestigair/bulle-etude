@@ -103,6 +103,13 @@ function buildSystem(chat) {
   if (docText) context += `\nDOCUMENTS DE L’ÉLÈVE (transcrits de ses photos)\n${docText}\n`;
   else context += `\nL’élève n’a pas encore envoyé de documents. S’il travaille sur un cahier, suggère-lui de l’ajouter dans « Mes documents » pour que tu suives exactement sa matière.\n`;
   const blocks = [{ type: 'text', text: RULES }, { type: 'text', text: context }];
+  const live = store.get().activeSession;
+  if (live) {
+    const log = live.topicLog || [];
+    const now = log.length ? log[log.length - 1].text : live.title;
+    const before = [...new Set(log.slice(0, -1).map((t) => t.text))].slice(-4);
+    blocks.push({ type: 'text', text: `EN CE MOMENT\nL’élève est en pleine séance d’étude (bloc ${live.cycle}/${live.plan.cycles}). Il dit travailler sur : « ${now} ».${before.length ? ` Plus tôt dans la séance : ${before.map((t) => `« ${t} »`).join(', ')}.` : ''} Pars de là sans lui redemander.` });
+  }
   if (chat.quiz) {
     const items = store.get().reviews.filter((r) => chat.quiz.includes(r.id));
     blocks.push({ type: 'text', text: `${QUIZ_RULES}\n\nQUESTIONS :\n${items.map((r) => `- id=${r.id} : ${r.prompt}`).join('\n')}` });
@@ -225,6 +232,32 @@ function examOptions(selected) {
     .map((e) => `<option value="${e.id}" ${e.id === selected ? 'selected' : ''}>${esc(e.name)}</option>`).join('');
 }
 
+// Ouvre une conversation directement sur le sujet de la séance en cours.
+export function openCoachForSession() {
+  const live = store.get().activeSession;
+  if (!live) { location.hash = '#/coach'; return; }
+  const log = live.topicLog || [];
+  const topic = log.length ? log[log.length - 1].text : live.title;
+  const examId = live.examId || null;
+  const lang = speech.langById(store.settings().coachLang);
+  const hello = lang.id.startsWith('en')
+    ? `So you’re on « ${topic} ». Where are you stuck? Show me what you tried.`
+    : `OK, t’es sur « ${topic} ». Où est-ce que tu bloques ? Montre-moi ce que t’as essayé (photo ou texte).`;
+  const chat = {
+    id: store.uid(), title: topic, examId, sessionId: live.id,
+    materialIds: store.get().materials.filter((m) => examId && m.examId === examId).map((m) => m.id),
+    messages: [{ role: 'assistant', text: hello, at: Date.now(), local: true }], createdAt: Date.now(),
+  };
+  store.update((d) => { d.chats.push(chat); });
+  location.hash = `#/coach/chat/${chat.id}`;
+}
+
+function liveTopic() {
+  const live = store.get().activeSession;
+  const log = live?.topicLog;
+  return log?.length ? log[log.length - 1].text : live?.title || '';
+}
+
 function defaultExamId() {
   const a = store.get().activeSession;
   return a?.examId || '';
@@ -235,7 +268,7 @@ async function newChatModal() {
   const res = await modal(`
     <h3>Nouvelle séance avec le coach</h3>
     <label for="n-title">Sur quoi tu travailles ?</label>
-    <input id="n-title" placeholder="ex. : Devoir 3, numéros 1 à 10">
+    <input id="n-title" placeholder="ex. : Devoir 3, numéros 1 à 10" value="${esc(liveTopic())}">
     <label for="n-exam">Examen</label>
     <select id="n-exam">${examOptions(defaultExamId())}</select>
     <label>Documents à donner au coach</label>
@@ -411,7 +444,7 @@ async function renderChat(id) {
 
   viewEl.innerHTML = `
     <div class="row between" style="margin-bottom:4px">
-      <a href="#/coach" class="small">← Coach</a>
+      ${store.get().activeSession ? '<a href="#/seance" class="small">← Ma séance</a>' : '<a href="#/coach" class="small">← Coach</a>'}
       <div class="row" style="gap:4px">
         <button class="icon-btn" id="ch-speak" title="Lire les réponses à voix haute" style="opacity:${st.speakReplies ? 1 : 0.45}">🔊</button>
         ${speech.canListen ? `<button class="icon-btn" id="ch-hands" title="Mains libres" style="opacity:${handsFreeActive ? 1 : 0.45}">🎙️</button>` : ''}
@@ -445,7 +478,8 @@ async function renderChat(id) {
     input.value = ''; autoSize(); drawThumbs();
     sendMessage(id, text, imgs);
   };
-  $('#ch-send').onclick = send;
+  $('#ch-send').onclick = () => { speech.unlockAudio(); send(); };
+  viewEl.addEventListener('pointerdown', () => speech.unlockAudio(), { once: true });
   $$('[data-q]', viewEl).forEach((c) => c.onclick = () => {
     const q = c.dataset.q;
     const clean = q.replace(/^[^\p{L}]+/u, '');

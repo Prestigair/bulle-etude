@@ -1,7 +1,7 @@
 // Voix : parler au coach (reconnaissance vocale) et l'entendre répondre (synthèse vocale).
 // Utilise ce qui est intégré au téléphone : gratuit, rien à installer.
-// Pour la version payante plus tard : on pourra brancher une voix IA plus naturelle
-// (ex. ElevenLabs) en remplaçant seulement speak().
+// Voix plus chaude en option : ElevenLabs (payant à l'usage, clé dans Réglages).
+import * as store from './store.js';
 
 export const LANGS = [
   { id: 'fr-QC-familier', name: 'Français québécois (familier)', speech: 'fr-CA',
@@ -59,38 +59,139 @@ export function isListening() { return !!rec; }
 // ---------- Synthèse vocale ----------
 export const canSpeak = 'speechSynthesis' in window;
 
+// Classe les voix du téléphone : les voix « Premium », « Enhanced », « Natural »,
+// « Neural » ou Google sont beaucoup plus chaudes que les voix de base.
+function voiceScore(v) {
+  const n = v.name.toLowerCase();
+  let s = 0;
+  if (/premium|natural|neural|naturelle/.test(n)) s += 30;
+  if (/enhanced|améliorée|amelioree/.test(n)) s += 20;
+  if (/google/.test(n)) s += 12;
+  if (/siri/.test(n)) s += 10;
+  if (/compact|eloquence|espeak|robot/.test(n)) s -= 30;
+  if (!v.localService) s += 3;
+  return s;
+}
+
 export function voicesFor(langCode) {
   if (!canSpeak) return [];
   const all = speechSynthesis.getVoices();
-  const exact = all.filter((v) => v.lang.replace('_', '-').toLowerCase() === langCode.toLowerCase());
-  const base = all.filter((v) => v.lang.toLowerCase().startsWith(langCode.slice(0, 2).toLowerCase()));
-  return exact.length ? [...exact, ...base.filter((v) => !exact.includes(v))] : base;
+  const lc = langCode.toLowerCase();
+  const exact = all.filter((v) => v.lang.replace('_', '-').toLowerCase() === lc);
+  const base = all.filter((v) => v.lang.toLowerCase().startsWith(lc.slice(0, 2)) && !exact.includes(v));
+  const byScore = (a, b) => voiceScore(b) - voiceScore(a);
+  return [...exact.sort(byScore), ...base.sort(byScore)];
 }
 
 // Nettoie le markdown/LaTeX pour que la lecture à voix haute soit naturelle.
-function speakable(text) {
+export function speakable(text) {
   return text
     .replace(/```[\s\S]*?```/g, ' (voir le calcul à l’écran) ')
     .replace(/\$\$?([^$]+)\$\$?/g, '$1')
     .replace(/[*_#>`]/g, '')
     .replace(/\\(frac|sqrt|cdot|times)/g, (m, w) => ({ frac: ' sur ', sqrt: ' racine de ', cdot: ' fois ', times: ' fois ' }[w]))
+    .replace(/\^2\b/g, ' au carré').replace(/\^3\b/g, ' au cube').replace(/\^(\d+)/g, ' exposant $1')
+    .replace(/√/g, 'racine de ')
     .replace(/\n{2,}/g, '. ')
     .trim();
 }
 
-export function speak(text, langCode, voiceName = '', { onEnd } = {}) {
+// Un seul lecteur audio, « débloqué » au premier toucher (exigé par iPhone).
+let player = null;
+function getPlayer() {
+  if (!player) { player = new Audio(); player.preload = 'auto'; }
+  return player;
+}
+function silentWavURL() {
+  const sr = 8000, n = 400, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+export function unlockAudio() {
+  const p = getPlayer();
+  if (p.dataset?.unlocked) return;
+  p.src = silentWavURL();
+  p.play().then(() => { p.pause(); p.dataset.unlocked = '1'; }).catch(() => {});
+}
+
+let speakToken = 0;
+
+// Voix ElevenLabs (payante, très naturelle). Retourne false si ça échoue.
+async function speakEleven(text, st, onEnd, token) {
+  if (!st.elevenKey || !st.elevenVoiceId) return false;
+  try {
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(st.elevenVoiceId)}?output_format=mp3_44100_64`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'xi-api-key': st.elevenKey, Accept: 'audio/mpeg' },
+      body: JSON.stringify({
+        text: speakable(text),
+        model_id: st.elevenModel || 'eleven_flash_v2_5',
+        // stabilité élevée + style bas = voix posée et rassurante
+        voice_settings: { stability: 0.6, similarity_boost: 0.75, style: 0.1, use_speaker_boost: true, speed: 0.95 },
+      }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob();
+    if (token !== speakToken) return true; // annulé entre-temps
+    const p = getPlayer();
+    if (p.src?.startsWith('blob:')) URL.revokeObjectURL(p.src);
+    p.src = URL.createObjectURL(blob);
+    p.onended = () => onEnd?.();
+    p.onerror = () => onEnd?.();
+    await p.play();
+    return true;
+  } catch (err) {
+    lastElevenError = String(err?.message || err);
+    return false;
+  }
+}
+export let lastElevenError = '';
+
+function speakDevice(text, langCode, voiceName, onEnd) {
   if (!canSpeak) { onEnd?.(); return; }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(speakable(text));
   u.lang = langCode;
   const vs = voicesFor(langCode);
   u.voice = vs.find((v) => v.name === voiceName) || vs[0] || null;
-  u.rate = 1.03;
+  u.rate = 0.96;   // un peu plus lent = plus calme
+  u.pitch = 0.95;  // un peu plus grave = plus chaud
   u.onend = () => onEnd?.();
   u.onerror = () => onEnd?.();
   speechSynthesis.speak(u);
 }
-export function stopSpeaking() { if (canSpeak) speechSynthesis.cancel(); }
+
+export async function speak(text, langCode, voiceName = '', { onEnd } = {}) {
+  stopSpeaking();
+  const token = ++speakToken;
+  const st = store.settings();
+  if (st.voiceEngine === 'elevenlabs') {
+    const ok = await speakEleven(text, st, onEnd, token);
+    if (ok || token !== speakToken) return;
+  }
+  speakDevice(text, langCode, voiceName, onEnd);
+}
+
+export function stopSpeaking() {
+  speakToken++;
+  if (canSpeak) speechSynthesis.cancel();
+  if (player && !player.paused) player.pause();
+}
+
+// Liste les voix du compte ElevenLabs (celles ajoutées dans « My Voices »).
+export async function elevenVoices(key) {
+  const res = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': key } });
+  if (!res.ok) throw new Error(res.status === 401 ? 'Clé ElevenLabs refusée' : 'HTTP ' + res.status);
+  const data = await res.json();
+  return (data.voices || []).map((v) => ({
+    id: v.voice_id, name: v.name,
+    desc: [v.labels?.gender, v.labels?.accent, v.labels?.description || v.labels?.descriptive].filter(Boolean).join(' · '),
+  }));
+}
 
 // Les voix se chargent de façon asynchrone sur certains navigateurs.
 if (canSpeak) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }

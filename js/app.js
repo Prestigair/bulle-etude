@@ -26,6 +26,7 @@ function route() {
   const view = $('#view');
   current?.leave?.();
   current = routes[name];
+  document.body.classList.toggle('on-seance', name === 'seance');
   $$('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === name));
   view.innerHTML = '';
   window.scrollTo(0, 0);

@@ -20,6 +20,11 @@ const DEFAULT_DATA = {
     model: 'claude-opus-5-5',
     coachLang: 'fr-QC-familier',
     coachVoice: '',
+    voiceEngine: 'device', // 'device' (gratuit) ou 'elevenlabs'
+    elevenKey: '',
+    elevenVoiceId: '',
+    elevenVoiceName: '',
+    elevenModel: 'eleven_flash_v2_5',
     speakReplies: false,
     handsFree: false,
     workMin: 25,

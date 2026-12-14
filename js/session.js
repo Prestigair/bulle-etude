@@ -6,6 +6,8 @@ import * as sounds from './sounds.js';
 import * as focus from './focus.js';
 import { esc, $, $$, setTitle, toast, modal, confirmBox, fmtClock, fmtDuration, daysUntil, chime } from './ui.js';
 import { editExamModal } from './tracking.js';
+import * as speech from './speech.js';
+import { openCoachForSession } from './coach.js';
 
 let tickTimer = null;
 let viewEl = null;
@@ -184,6 +186,7 @@ async function startSession() {
     workSec: 0, breakSec: 0, pauseSec: 0, pauseCount: 0,
     leaves: 0, awaySec: 0,
     notes: [],
+    topicLog: [{ at: now, text: draft.title.trim() || 'Séance d’étude' }],
     focusMode: draft.focusMode,
   };
   store.update((d) => {
@@ -256,7 +259,7 @@ function renderRunning() {
   viewEl.innerHTML = `
     <div class="run-top">
       <button class="icon-btn" id="r-focus" aria-label="Plein écran">${s.focusMode ? '⤡' : '⤢'}</button>
-      <span class="muted small run-title">${esc(s.title)}</span>
+      <button class="topic-btn run-title" id="r-topic"><span>En ce moment</span>${esc(currentTopic(s))} <i>✎</i></button>
       ${hasSound ? `<button class="icon-btn" id="r-sound" aria-label="Son">${sndState.playing ? '🔊' : '🔇'}</button>` : '<span style="width:42px"></span>'}
     </div>
     <div id="run-banner" class="banner ${bannerMsg ? '' : 'hidden'}">${esc(bannerMsg)}</div>
@@ -307,6 +310,7 @@ function renderRunning() {
     if (navigator.vibrate) navigator.vibrate(30);
   });
   on('#r-tasks', tasksSheet);
+  on('#r-topic', topicSheet);
   on('#r-end', endSessionFlow);
   on('#r-sound', () => { const st = sounds.state(); if (!st.sound) sounds.startChoice(s.sound); else sounds.toggle(); renderRunning(); });
   on('#r-focus', async () => {
@@ -321,6 +325,64 @@ function renderRunning() {
   tickTimer = setInterval(tick, 500);
   tick();
   if (s.phase === 'return') afterBreakModal();
+}
+
+
+export function currentTopic(s) {
+  const log = s?.topicLog;
+  return log?.length ? log[log.length - 1].text : s?.title || '';
+}
+
+// « Sur quoi tu étudies en ce moment ? » — au clavier ou à la voix.
+// Chaque changement est horodaté : le suivi calcule le temps passé par sujet,
+// et le coach sait exactement sur quoi tu travailles.
+function topicSheet() {
+  const s = store.get().activeSession;
+  const recent = [...new Set((s.topicLog || []).map((t) => t.text).reverse())].slice(1, 4);
+  const lang = speech.langById(store.settings().coachLang);
+  modal(`
+    <h3>Tu étudies quoi, là ?</h3>
+    <div class="row">
+      <input id="tp-text" class="grow" value="${esc(currentTopic(s))}" placeholder="ex. : numéro 4b, règle de la chaîne">
+      ${speech.canListen ? '<button class="icon-btn" id="tp-mic" aria-label="Le dire à voix haute" style="background:var(--card2);border-radius:50%">🎤</button>' : ''}
+    </div>
+    ${recent.length ? `<div class="chips" style="margin-top:10px">${recent.map((t) => `<span class="chip" data-t="${esc(t)}">${esc(t)}</span>`).join('')}</div>` : ''}
+    <div class="actions">
+      <button class="btn ghost" data-a="coach">Demander au coach</button>
+      <button class="btn primary" data-a="ok">OK</button>
+    </div>`,
+  (m, close) => {
+    const input = m.querySelector('#tp-text');
+    input.select();
+    m.querySelectorAll('[data-t]').forEach((c) => c.onclick = () => { input.value = c.dataset.t; });
+    const mic = m.querySelector('#tp-mic');
+    if (mic) mic.onclick = () => {
+      if (speech.isListening()) { speech.stopListening(); return; }
+      mic.classList.add('rec'); mic.style.background = 'var(--danger)';
+      speech.listen(lang.speech, {
+        onInterim: (t) => { input.value = t; },
+        onResult: (t) => { input.value = t; },
+        onEnd: () => { mic.classList.remove('rec'); mic.style.background = 'var(--card2)'; },
+        onError: (e) => { if (e === 'not-allowed') toast('Autorise le micro pour parler.'); },
+      });
+    };
+    m.querySelector('[data-a=ok]').onclick = () => close({ text: input.value.trim() });
+    m.querySelector('[data-a=coach]').onclick = () => close({ text: input.value.trim(), coach: true });
+  }).then((res) => {
+    speech.stopListening();
+    if (!res) return;
+    if (res.text) setTopic(res.text);
+    if (res.coach) { openCoachForSession(); return; }
+    renderRunning();
+  });
+}
+
+export function setTopic(text) {
+  store.update((d) => {
+    const a = d.activeSession; if (!a) return;
+    a.topicLog = a.topicLog || [];
+    if (currentTopic(a) !== text) a.topicLog.push({ at: Date.now(), text });
+  });
 }
 
 // Feuille des tâches + correction du compteur, ouverte seulement quand on la demande.
@@ -427,16 +489,19 @@ async function afterBreakModal() {
       <h3>De retour dans ta bulle 🧠</h3>
       <p class="banner info" id="m-prompt">${esc(prompts[pi])}</p>
       <textarea id="m-notes" placeholder="Écris ici, sans regarder tes notes…" style="min-height:130px"></textarea>
+      <label for="m-topic">Tu repars sur quoi ?</label>
+      <input id="m-topic" value="${esc(currentTopic(s))}">
       <button class="btn sm ghost" id="m-other" style="margin-top:8px">Autre consigne</button>
       <div class="actions"><button class="btn ghost" data-a="skip">Passer</button><button class="btn primary" data-a="go">Je repars</button></div>`,
     (m, close) => {
       m.querySelector('#m-other').onclick = () => { pi = (pi + 1) % prompts.length; m.querySelector('#m-prompt').textContent = prompts[pi]; };
       m.querySelector('[data-a=skip]').onclick = async () => {
-        if (await confirmBox('Sûr ? C’est ce petit effort qui t’aide à retenir.', { ok: 'Passer quand même', cancel: 'Je l’écris' })) close({ text: '' });
+        if (await confirmBox('Sûr ? C’est ce petit effort qui t’aide à retenir.', { ok: 'Passer quand même', cancel: 'Je l’écris' })) close({ text: '', topic: m.querySelector('#m-topic').value.trim() });
       };
-      m.querySelector('[data-a=go]').onclick = () => close({ text: m.querySelector('#m-notes').value.trim() });
+      m.querySelector('[data-a=go]').onclick = () => close({ text: m.querySelector('#m-notes').value.trim(), topic: m.querySelector('#m-topic').value.trim() });
     }, { dismissable: false });
   returnModalOpen = false;
+  if (result?.topic) setTopic(result.topic);
   const now = Date.now();
   store.update((d) => {
     const a = d.activeSession; if (!a) return;

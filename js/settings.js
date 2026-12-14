@@ -2,7 +2,7 @@
 import * as store from './store.js';
 import * as speech from './speech.js';
 import * as focus from './focus.js';
-import { esc, $, setTitle, toast, confirmBox } from './ui.js';
+import { esc, $, $$, setTitle, toast, confirmBox } from './ui.js';
 
 const MODELS = [
   { id: 'claude-opus-5-5', name: 'Claude Opus 5.5 — le plus intelligent (recommandé)' },
@@ -25,9 +25,28 @@ export function render(el) {
       <select id="st-model">${MODELS.map((m) => `<option value="${m.id}" ${m.id === s.model ? 'selected' : ''}>${m.name}</option>`).join('')}</select>
       <label for="st-lang">Langue et ton du coach</label>
       <select id="st-lang">${speech.LANGS.map((l) => `<option value="${l.id}" ${l.id === s.coachLang ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
-      <label for="st-voice">Voix pour la lecture à voix haute</label>
-      <select id="st-voice">${voices.length ? voices.map((v) => `<option ${v.name === s.coachVoice ? 'selected' : ''}>${esc(v.name)}</option>`).join('') : '<option value="">Voix par défaut du téléphone</option>'}</select>
-      <div class="row" style="margin-top:8px"><button class="btn sm ghost" id="st-test-voice">Tester la voix</button></div>
+    </div>
+
+    <h2>Voix du coach</h2>
+    <div class="card">
+      <div class="seg" id="st-engine">
+        <button data-v="device" class="${s.voiceEngine !== 'elevenlabs' ? 'active' : ''}">Téléphone (gratuit)</button>
+        <button data-v="elevenlabs" class="${s.voiceEngine === 'elevenlabs' ? 'active' : ''}">ElevenLabs (naturelle)</button>
+      </div>
+      ${s.voiceEngine === 'elevenlabs' ? `
+        <label for="st-xi">Clé API ElevenLabs</label>
+        <input id="st-xi" type="password" autocomplete="off" placeholder="sk_…" value="${esc(s.elevenKey)}">
+        <p class="muted small">Sur <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io</a> → API Keys. Pour trouver une voix chaude, va dans Voice Library, cherche « warm », « calm » ou « Québécois », et ajoute-la à tes voix.</p>
+        <div class="row" style="margin-top:8px"><select id="st-xi-voice" class="grow">${s.elevenVoiceId ? `<option value="${esc(s.elevenVoiceId)}">${esc(s.elevenVoiceName)}</option>` : '<option value="">Choisis une voix…</option>'}</select><button class="btn sm" id="st-xi-load">Mes voix</button></div>
+        <label for="st-xi-model">Qualité</label>
+        <select id="st-xi-model">
+          <option value="eleven_flash_v2_5" ${s.elevenModel === 'eleven_flash_v2_5' ? 'selected' : ''}>Rapide (Flash) — moins cher</option>
+          <option value="eleven_multilingual_v2" ${s.elevenModel === 'eleven_multilingual_v2' ? 'selected' : ''}>La plus expressive (Multilingual) — 2× plus cher</option>
+        </select>` : `
+        <label for="st-voice">Voix du téléphone</label>
+        <select id="st-voice">${voices.length ? voices.map((v) => `<option ${v.name === s.coachVoice ? 'selected' : ''}>${esc(v.name)}</option>`).join('') : '<option value="">Voix par défaut du téléphone</option>'}</select>
+        <p class="muted small">Les meilleures voix sont en haut. Sur iPhone, télécharge une voix « Premium » ou « Améliorée » : Réglages → Accessibilité → Contenu énoncé → Voix → Français (Canada).</p>`}
+      <button class="btn sm ghost" id="st-test-voice" style="margin-top:10px">▶ Écouter un exemple</button>
       ${speech.canListen ? '' : '<p class="muted small">Ton navigateur ne permet pas de parler au coach (micro). Sur iPhone, utilise Safari ; sur Android, Chrome.</p>'}
     </div>
 
@@ -63,7 +82,7 @@ export function render(el) {
       </div>
       <p class="muted small" style="margin-top:8px">La sauvegarde contient tes séances, examens, conversations et le texte de tes documents (pas les photos ni les sons importés).</p>
     </div>
-    <p class="muted small center">Bulle · version web 0.2</p>
+    <p class="muted small center">Bulle · version web 0.3</p>
   `;
 
   const saveField = (id, fn) => $(id).addEventListener('change', (e) => { store.update((d) => fn(d.settings, e.target.value)); toast('Enregistré'); });
@@ -71,7 +90,27 @@ export function render(el) {
   saveField('#st-model', (st, v) => { st.model = v; });
   saveField('#st-lang', (st, v) => { st.coachLang = v; st.coachVoice = ''; });
   $('#st-lang').addEventListener('change', () => render(el));
-  saveField('#st-voice', (st, v) => { st.coachVoice = v; });
+  $('#st-voice') && saveField('#st-voice', (st, v) => { st.coachVoice = v; });
+  $$('#st-engine button').forEach((b) => b.onclick = () => { store.update((d) => { d.settings.voiceEngine = b.dataset.v; }); render(el); });
+  if ($('#st-xi')) {
+    saveField('#st-xi', (st, v) => { st.elevenKey = v.trim(); });
+    saveField('#st-xi-model', (st, v) => { st.elevenModel = v; });
+    $('#st-xi-voice').onchange = (e) => {
+      const opt = e.target.selectedOptions[0];
+      store.update((d) => { d.settings.elevenVoiceId = opt.value; d.settings.elevenVoiceName = opt.textContent.split(' — ')[0]; });
+      toast('Voix choisie');
+    };
+    $('#st-xi-load').onclick = async () => {
+      const key = store.settings().elevenKey;
+      if (!key) { toast('Colle ta clé ElevenLabs d’abord'); return; }
+      try {
+        const vs = await speech.elevenVoices(key);
+        const cur = store.settings().elevenVoiceId;
+        $('#st-xi-voice').innerHTML = '<option value="">Choisis une voix…</option>' + vs.map((v) => `<option value="${esc(v.id)}" ${v.id === cur ? 'selected' : ''}>${esc(v.name)}${v.desc ? ' — ' + esc(v.desc) : ''}</option>`).join('');
+        toast(`${vs.length} voix trouvées`);
+      } catch (err) { toast(String(err.message || err)); }
+    };
+  }
   saveField('#st-work', (st, v) => { st.workMin = Math.max(1, +v || 25); });
   saveField('#st-break', (st, v) => { st.breakMin = Math.max(1, +v || 5); });
   saveField('#st-long', (st, v) => { st.longBreakMin = Math.max(1, +v || 15); });
@@ -81,7 +120,10 @@ export function render(el) {
     const st = store.settings();
     const l = speech.langById(st.coachLang);
     const sample = l.id === 'fr-QC-familier' ? 'Salut ! C’est pas pire, ta démarche. Mais regarde ta deuxième ligne : qu’est-ce qui arrive au signe ?' : l.id.startsWith('fr') ? 'Bonjour ! Regarde ta deuxième ligne : que se passe-t-il avec le signe ?' : 'Hi! Look at your second line: what happens to the sign?';
-    speech.speak(sample, l.speech, st.coachVoice);
+    speech.unlockAudio();
+    speech.speak(sample, l.speech, st.coachVoice).then(() => {
+      if (st.voiceEngine === 'elevenlabs' && speech.lastElevenError) toast('ElevenLabs : ' + speech.lastElevenError + ' — voix du téléphone utilisée');
+    });
   };
   $('#st-notif')?.addEventListener('click', async () => { await focus.askNotifications(); render(el); });
   $('#st-export').onclick = () => {
