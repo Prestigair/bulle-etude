@@ -57,36 +57,40 @@ function renderSetup() {
   const allS = sounds.allSounds().filter((s) => !s.remote);
   const preset = PRESETS.find((p) => p.work === draft.workMin && p.brk === draft.breakMin);
 
-  viewEl.innerHTML = `
-    <div class="hero">
-      <input id="f-title" class="big-input" placeholder="Tu travailles sur quoi ?" value="${esc(draft.title)}">
-
-      <div class="field-row">
-        <span>Examen</span>
-        <select id="f-exam">
-          <option value="">Aucun</option>
-          ${exams.map((e) => `<option value="${e.id}" ${e.id === draft.examId ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}
-          <option value="__new">+ Nouvel examen…</option>
-        </select>
-      </div>
-      <div class="field-row">
-        <span>Son</span>
-        <select id="f-sound">
-          <option value="none:">Silence</option>
+  const soundOpts = `
+          <option value="none:">🔇 Silence</option>
           ${d.playlists.length ? `<optgroup label="Mes listes">${d.playlists.map((p) => `<option value="playlist:${p.id}" ${draft.sound.type === 'playlist' && draft.sound.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup>` : ''}
           ${sounds.CATEGORIES.map((c) => {
             const items = allS.filter((s) => s.cat === c.id);
-            return items.length ? `<optgroup label="${esc(c.name)}">${items.map((s) => `<option value="sound:${s.id}" ${draft.sound.type === 'sound' && draft.sound.id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>` : '';
-          }).join('')}
-        </select>
+            return items.length ? `<optgroup label="${esc(c.name)}">${items.map((s) => `<option value="sound:${s.id}" ${draft.sound.type === 'sound' && draft.sound.id === s.id ? 'selected' : ''}>${s.emoji} ${esc(s.name)}</option>`).join('')}</optgroup>` : '';
+          }).join('')}`;
+
+  viewEl.innerHTML = `
+    <div class="orb-wrap">
+      <div class="orb" id="f-orb">
+        <svg class="orb-ring" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="orb-track" cx="60" cy="60" r="57" fill="none" stroke-width="1.5"/>
+          <circle class="orb-draw" cx="60" cy="60" r="57" fill="none" stroke-width="3" stroke-dasharray="358.1" stroke-dashoffset="358.1"/>
+        </svg>
+        <div class="orb-inner">
+          <input id="f-title" class="orb-title" placeholder="Tu étudies quoi ?" value="${esc(draft.title)}" autocomplete="off">
+          <label class="orb-pill"><span class="orb-k">Pour</span>
+            <select id="f-exam" aria-label="Pour quel examen">
+              <option value="">Aucun examen</option>
+              ${exams.map((e) => `<option value="${e.id}" ${e.id === draft.examId ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}
+              <option value="__new">+ Nouvel examen…</option>
+            </select></label>
+          <label class="orb-pill"><span class="orb-k">Son</span>
+            <select id="f-sound" aria-label="Son">${soundOpts}</select></label>
+          <label class="orb-pill"><span class="orb-k">Rythme</span>
+            <select id="f-preset" aria-label="Rythme">
+              ${PRESETS.map((p, i) => `<option value="${i}" ${p === preset ? 'selected' : ''}>${p.label} min</option>`).join('')}
+              ${preset ? '' : `<option selected value="custom">${draft.workMin} / ${draft.breakMin} min</option>`}
+            </select></label>
+          <p class="orb-total" id="f-total"></p>
+        </div>
       </div>
-      <div class="field-row">
-        <span>Rythme</span>
-        <select id="f-preset">
-          ${PRESETS.map((p, i) => `<option value="${i}" ${p === preset ? 'selected' : ''}>${p.label} min</option>`).join('')}
-          ${preset ? '' : `<option selected value="custom">${draft.workMin} / ${draft.breakMin} min</option>`}
-        </select>
-      </div>
+      <button class="orb-start" id="f-start">Commencer</button>
     </div>
 
     <details class="more" ${draft.tasks.length ? 'open' : ''}>
@@ -104,11 +108,6 @@ function renderSetup() {
       </div>
       <label class="row" style="color:var(--text);margin-top:14px"><input type="checkbox" id="f-focus" ${draft.focusMode ? 'checked' : ''}> Mode focus</label>
     </details>
-
-    <div class="start-wrap">
-      <button class="btn primary big block" id="f-start">Commencer</button>
-      <p class="muted small center" id="f-total"></p>
-    </div>
   `;
 
   const syncDraft = () => {
@@ -121,7 +120,7 @@ function renderSetup() {
     draft.cycles = Math.min(12, Math.max(1, +$('#f-cycles').value || 1));
     draft.focusMode = $('#f-focus').checked;
     const total = draft.workMin * draft.cycles + draft.breakMin * (draft.cycles - 1);
-    $('#f-total').textContent = `${draft.cycles} blocs · ${fmtDuration(total * 60)}`;
+    $('#f-total').textContent = `${draft.cycles} bloc${draft.cycles > 1 ? 's' : ''} · ${fmtDuration(total * 60)}`;
   };
   syncDraft();
   $$('input, select', viewEl).forEach((i) => i.addEventListener('change', syncDraft));
@@ -157,7 +156,16 @@ function renderSetup() {
   $('#f-add-task').onclick = addTask;
   $('#f-task').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTask(); } });
   $$('[data-del]', viewEl).forEach((b) => b.onclick = () => { syncDraft(); draft.tasks.splice(+b.dataset.del, 1); renderSetup(); });
-  $('#f-start').onclick = () => { syncDraft(); clearTimeout(previewTimer); startSession(); };
+  $('#f-start').onclick = () => {
+    syncDraft(); clearTimeout(previewTimer);
+    // petite animation : le contenu s'efface, l'anneau se dessine, puis le chrono part
+    const orb = $('#f-orb');
+    if (!orb || matchMedia('(prefers-reduced-motion: reduce)').matches) { startSession(); return; }
+    $('#f-start').disabled = true;
+    viewEl.classList.add('launching');
+    if (navigator.vibrate) navigator.vibrate(20);
+    setTimeout(() => { viewEl.classList.remove('launching'); startSession(); }, 950);
+  };
 }
 let previewTimer = null;
 
@@ -165,7 +173,9 @@ let previewTimer = null;
 // ======================================================================
 // Démarrage
 // ======================================================================
+let justStarted = false;
 async function startSession() {
+  justStarted = true;
   const now = Date.now();
   const s = {
     id: store.uid(),
@@ -265,7 +275,7 @@ function renderRunning() {
     <div id="run-banner" class="banner ${bannerMsg ? '' : 'hidden'}">${esc(bannerMsg)}</div>
 
     <div class="timer-wrap">
-      <div class="ring ${isBreak ? 'break' : ''} ${s.pausedAt ? 'paused' : ''}" id="r-ring">
+      <div class="ring ${isBreak ? 'break' : ''} ${s.pausedAt ? 'paused' : ''} ${justStarted ? 'enter' : ''}" id="r-ring">
         <svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="54" fill="none" stroke-width="5"/>
         <circle class="prog" id="r-prog" cx="60" cy="60" r="54" fill="none" stroke-width="5" stroke-dasharray="339.3" stroke-dashoffset="0"/></svg>
         <div class="inner">
@@ -320,6 +330,7 @@ function renderRunning() {
     renderRunning();
   });
 
+  justStarted = false;
   lastTick = Date.now();
   clearInterval(tickTimer);
   tickTimer = setInterval(tick, 500);

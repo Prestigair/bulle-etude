@@ -305,3 +305,65 @@ body.focus-mode.on-seance main { padding-top: 20px; }
 .topic-btn { background: none; border: 0; color: var(--text); font: inherit; font-size: 15px; cursor: pointer; padding: 4px 6px; line-height: 1.3; }
 .topic-btn span { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
 .topic-btn i { font-style: normal; color: var(--muted); font-size: 13px; }
+
+/* ---------- Séance : le gros cercle ---------- */
+.orb-wrap { display: flex; flex-direction: column; align-items: center; padding: 14px 0 0; }
+.orb {
+  position: relative; width: min(86vw, 360px); aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, #302b66 0%, #221f48 60%, #1b1840 100%);
+  box-shadow: 0 0 0 1px rgba(140,120,255,.18), 0 20px 60px -20px rgba(140,120,255,.45);
+  display: flex; align-items: center; justify-content: center;
+  animation: orb-breathe 6s ease-in-out infinite;
+}
+@keyframes orb-breathe { 50% { box-shadow: 0 0 0 1px rgba(140,120,255,.28), 0 24px 80px -18px rgba(140,120,255,.6); } }
+.orb-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); pointer-events: none; }
+.orb-track { stroke: rgba(140,120,255,.22); }
+.orb-draw { stroke: var(--accent); stroke-linecap: round; }
+.orb-inner { width: 74%; display: flex; flex-direction: column; align-items: center; gap: 8px; transition: opacity .4s, transform .5s; }
+.orb-title {
+  width: 100%; text-align: center; font-size: 21px; font-weight: 600; background: transparent; border: 0;
+  border-bottom: 1px solid transparent; border-radius: 0; padding: 8px 4px; margin-bottom: 6px; color: var(--text);
+}
+.orb-title::placeholder { color: var(--muted); opacity: .85; }
+.orb-title:focus { outline: none; border-bottom-color: var(--accent); }
+.orb-pill {
+  position: relative; display: flex; align-items: center; gap: 8px; width: 100%; max-width: 240px;
+  background: rgba(255,255,255,.06); border-radius: 999px; padding: 0 14px; height: 40px; margin: 0;
+  color: var(--text); font-size: 15px; cursor: pointer;
+}
+.orb-k { color: var(--muted); font-size: 13px; flex: none; }
+.orb-pill select {
+  flex: 1; min-width: 0; width: auto; background: transparent; border: 0; padding: 0; height: 100%;
+  color: var(--text); font-size: 15px; text-align: right; text-align-last: right; appearance: none; -webkit-appearance: none;
+  text-overflow: ellipsis;
+}
+.orb-pill select:focus { outline: none; }
+.orb-total { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.orb-start {
+  margin-top: -28px; position: relative; z-index: 2; border: 0; border-radius: 999px; height: 56px; padding: 0 38px;
+  background: var(--accent); color: #120f2a; font-size: 17px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 10px 30px -8px rgba(140,120,255,.8); transition: transform .15s;
+}
+.orb-start:active { transform: scale(.96); }
+/* lancement */
+.launching .orb-inner { opacity: 0; transform: scale(.85); }
+.launching .orb-draw { transition: stroke-dashoffset .9s cubic-bezier(.6,0,.3,1); stroke-dashoffset: 0; }
+.launching .orb { animation: orb-launch .95s ease-in-out forwards; }
+.launching .orb-start, .launching details.more { opacity: 0; transition: opacity .25s; }
+@keyframes orb-launch { 40% { transform: scale(1.04); } 100% { transform: scale(.9); } }
+.ring.enter { animation: ring-in .6s ease-out; }
+.ring.enter .inner { animation: fade-in .8s ease-out; }
+@keyframes ring-in { from { transform: scale(.92); opacity: .3; } }
+@keyframes fade-in { from { opacity: 0; transform: translateY(6px); } }
+.orb-wrap + details.more { margin-top: 26px; text-align: center; }
+.orb-wrap + details.more[open] { text-align: left; }
+@media (prefers-reduced-motion: reduce) { .orb { animation: none; } }
+
+/* choix de réponse du coach */
+.choices { display: flex; flex-direction: column; gap: 8px; margin: -2px 0 8px; max-width: 88%; }
+.choice {
+  display: flex; gap: 10px; align-items: flex-start; text-align: left; border: 1px solid var(--line);
+  background: transparent; color: var(--text); border-radius: 14px; padding: 11px 14px; font-size: 15px; cursor: pointer;
+}
+.choice b { color: var(--accent); flex: none; }
+.choice:active { background: var(--card2); }

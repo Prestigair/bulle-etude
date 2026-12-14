@@ -36,7 +36,7 @@ export function render(el) {
       ${s.voiceEngine === 'elevenlabs' ? `
         <label for="st-xi">Clé API ElevenLabs</label>
         <input id="st-xi" type="password" autocomplete="off" placeholder="sk_…" value="${esc(s.elevenKey)}">
-        <p class="muted small">Sur <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io</a> → API Keys. Pour trouver une voix chaude, va dans Voice Library, cherche « warm », « calm » ou « Québécois », et ajoute-la à tes voix.</p>
+        <p class="muted small">Sur <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io</a> → API Keys. Voix par défaut : Mathieu (chaude, québécoise). Si elle ne joue pas, ajoute-la à « My Voices » dans la Voice Library, ou choisis une des tiennes.</p>
         <div class="row" style="margin-top:8px"><select id="st-xi-voice" class="grow">${s.elevenVoiceId ? `<option value="${esc(s.elevenVoiceId)}">${esc(s.elevenVoiceName)}</option>` : '<option value="">Choisis une voix…</option>'}</select><button class="btn sm" id="st-xi-load">Mes voix</button></div>
         <label for="st-xi-model">Qualité</label>
         <select id="st-xi-model">
@@ -82,7 +82,7 @@ export function render(el) {
       </div>
       <p class="muted small" style="margin-top:8px">La sauvegarde contient tes séances, examens, conversations et le texte de tes documents (pas les photos ni les sons importés).</p>
     </div>
-    <p class="muted small center">Bulle · version web 0.3</p>
+    <p class="muted small center">Bulle · version web 0.4</p>
   `;
 
   const saveField = (id, fn) => $(id).addEventListener('change', (e) => { store.update((d) => fn(d.settings, e.target.value)); toast('Enregistré'); });

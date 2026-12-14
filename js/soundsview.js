@@ -3,7 +3,7 @@ import * as store from './store.js';
 import * as sounds from './sounds.js';
 import { esc, $, $$, setTitle, toast, modal, confirmBox } from './ui.js';
 
-let cat = 'pluie';
+let cat = 'musique';
 let viewEl = null;
 
 export function render(el) {

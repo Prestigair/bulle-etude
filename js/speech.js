@@ -134,7 +134,14 @@ async function speakEleven(text, st, onEnd, token) {
         voice_settings: { stability: 0.6, similarity_boost: 0.75, style: 0.1, use_speaker_boost: true, speed: 0.95 },
       }),
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) {
+      let detail = '';
+      try { const j = await res.json(); detail = j?.detail?.status || j?.detail?.message || ''; } catch { /* */ }
+      if (res.status === 401) throw new Error('clé refusée');
+      if (res.status === 404 || /voice/i.test(detail)) throw new Error('voix introuvable : ajoute-la à « My Voices » sur ElevenLabs');
+      if (/quota|credit/i.test(detail)) throw new Error('crédits épuisés ce mois-ci');
+      throw new Error('HTTP ' + res.status + (detail ? ' ' + detail : ''));
+    }
     const blob = await res.blob();
     if (token !== speakToken) return true; // annulé entre-temps
     const p = getPlayer();

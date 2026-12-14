@@ -3,18 +3,24 @@
 // aucune licence à payer. Le catalogue est prêt à recevoir des pistes achetées plus tard
 // (source: 'remote', avec une URL) ou des fichiers que tu importes toi-même (source: 'file').
 import * as store from './store.js';
+import { createMusic } from './music.js';
 
 export const CATEGORIES = [
+  { id: 'musique', name: 'Musique' },
   { id: 'pluie', name: 'Pluie' },
   { id: 'bruits', name: 'Bruits' },
   { id: 'nature', name: 'Nature' },
   { id: 'ondes', name: 'Ondes' },
-  { id: 'musique', name: 'Musique' },
   { id: 'mes', name: 'Mes fichiers' },
 ];
 
 // Catalogue de base. `gen` = recette de génération. `remote` = pistes à acheter/brancher plus tard.
 export const CATALOG = [
+  { id: 'music-focus', cat: 'musique', emoji: '🌌', name: 'Focus profond', desc: 'Nappes lentes, jamais pareil', gen: { type: 'music', style: 'ambient' } },
+  { id: 'music-piano', cat: 'musique', emoji: '🎹', name: 'Piano calme', desc: 'Notes douces, sans mélodie qui accroche', gen: { type: 'music', style: 'piano' } },
+  { id: 'music-lofi', cat: 'musique', emoji: '🎧', name: 'Lo-fi', desc: 'Accords feutrés + petit beat', gen: { type: 'music', style: 'lofi' } },
+  { id: 'music-night', cat: 'musique', emoji: '🌙', name: 'Nuit', desc: 'Ambiant grave et sombre', gen: { type: 'music', style: 'night' } },
+  { id: 'music-boost', cat: 'musique', emoji: '⚡', name: 'Focus intense', desc: 'Ambiant avec modulation rapide', gen: { type: 'music', style: 'ambient', mod: 14 } },
   { id: 'rain-soft', cat: 'pluie', emoji: '🌧️', name: 'Pluie douce', desc: 'Pluie fine sur la fenêtre', gen: { type: 'rain', intensity: 0.5 } },
   { id: 'rain-heavy', cat: 'pluie', emoji: '⛈️', name: 'Grosse pluie', desc: 'Averse + grondements lointains', gen: { type: 'rain', intensity: 1, thunder: true } },
   { id: 'rain-roof', cat: 'pluie', emoji: '🏠', name: 'Pluie sur le toit', desc: 'Son plus sourd, cocooning', gen: { type: 'rain', intensity: 0.7, muffled: true } },
@@ -28,9 +34,6 @@ export const CATALOG = [
   { id: 'wave-alpha', cat: 'ondes', emoji: '🧘', name: 'Alpha 10 Hz', desc: 'Calme et alerte · écouteurs', gen: { type: 'binaural', base: 200, beat: 10 } },
   { id: 'wave-gamma', cat: 'ondes', emoji: '⚡', name: 'Gamma 40 Hz', desc: 'Effort intense · écouteurs', gen: { type: 'binaural', base: 240, beat: 40 } },
   { id: 'wave-theta', cat: 'ondes', emoji: '🌙', name: 'Thêta 6 Hz', desc: 'Pauses, détente · écouteurs', gen: { type: 'binaural', base: 180, beat: 6 } },
-  { id: 'music-lofi', cat: 'musique', emoji: '🎧', name: 'Lo-fi étude', desc: 'Bientôt : catalogue sous licence', remote: true },
-  { id: 'music-piano', cat: 'musique', emoji: '🎹', name: 'Piano calme', desc: 'Bientôt : catalogue sous licence', remote: true },
-  { id: 'music-ambient', cat: 'musique', emoji: '🌌', name: 'Ambiant IA', desc: 'Bientôt : pistes générées par IA', remote: true },
 ];
 
 export function allSounds() {
@@ -71,12 +74,14 @@ function ensureCtx() {
 const noiseCache = {};
 function noiseBuffer(color) {
   if (noiseCache[color]) return noiseCache[color];
-  const len = ctx.sampleRate * 6;
+  // 24 s par canal, et les deux canaux sont différents : impossible d'entendre la boucle.
+  const len = ctx.sampleRate * 24;
+  const f = ctx.sampleRate * 2; // fondu enchaîné de 2 s au raccord
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch);
+    const d = new Float32Array(len + f);
     let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, last = 0;
-    for (let i = 0; i < len; i++) {
+    for (let i = 0; i < len + f; i++) {
       const w = Math.random() * 2 - 1;
       if (color === 'white') d[i] = w * 0.35;
       else if (color === 'pink') {
@@ -88,9 +93,13 @@ function noiseBuffer(color) {
         last = (last + 0.02 * w) / 1.02; d[i] = last * 3.2;
       }
     }
-    // fondu aux extrémités pour une boucle sans clic
-    const f = 2000;
-    for (let i = 0; i < f; i++) { const k = i / f; d[i] *= k; d[len - 1 - i] *= k; }
+    // raccord à puissance constante : la fin se fond dans le début, sans creux ni clic
+    const out = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) out[i] = d[i];
+    for (let i = 0; i < f; i++) {
+      const k = i / f;
+      out[i] = d[i] * Math.sin(k * Math.PI / 2) + d[len + i] * Math.cos(k * Math.PI / 2);
+    }
   }
   noiseCache[color] = buf;
   return buf;
@@ -100,7 +109,7 @@ function noiseSource(color) {
   const s = ctx.createBufferSource();
   s.buffer = noiseBuffer(color); s.loop = true;
   // départ aléatoire pour que deux couches ne soient pas identiques
-  s.start(0, Math.random() * 5);
+  s.start(0, Math.random() * 20);
   return s;
 }
 
@@ -116,6 +125,16 @@ function lfo(rate, depth, target) {
 function build(gen, out) {
   const nodes = [], timers = [];
   const add = (...n) => { nodes.push(...n); return n[0]; };
+  // relance une boucle plus tard ; en pause, on attend sans rien empiler
+  const later = (fn, ms) => {
+    if (timers.length > 50) timers.splice(0, timers.length - 50);
+    timers.push(setTimeout(() => { if (!ctx) return; if (ctx.state !== 'running') later(fn, 500); else fn(); }, ms));
+  };
+
+  if (gen.type === 'music') {
+    const m = createMusic(ctx, out, gen.style, { mod: gen.mod || 0 });
+    nodes.push({ stop: () => m.stop(), disconnect() {} });
+  }
 
   if (gen.type === 'noise') {
     const s = add(noiseSource(gen.color));
@@ -145,9 +164,9 @@ function build(gen, out) {
         if (pan) pan.pan.value = Math.random() * 2 - 1;
         src.connect(bp).connect(eg);
         (pan ? eg.connect(pan) : eg).connect(drops);
-        src.start(t, Math.random() * 5, 0.12);
+        src.start(t, Math.random() * 20, 0.12);
       }
-      timers.push(setTimeout(dropLoop, 250));
+      later(dropLoop, 250);
     };
     dropLoop();
     if (gen.thunder) {
@@ -162,32 +181,54 @@ function build(gen, out) {
         rg.gain.setValueAtTime(0, t);
         rg.gain.linearRampToValueAtTime(0.9 + Math.random() * 0.6, t + 0.6 + Math.random());
         rg.gain.linearRampToValueAtTime(0, t + 5 + Math.random() * 4);
-        timers.push(setTimeout(thunder, 18000 + Math.random() * 30000));
+        later(thunder, 18000 + Math.random() * 30000);
       };
-      timers.push(setTimeout(thunder, 6000));
+      later(thunder, 6000);
     }
   }
 
   if (gen.type === 'ocean') {
+    // fond grave constant + vagues de taille et de rythme aléatoires (pas d'oscillateur régulier)
     const s = add(noiseSource('brown'));
-    const s2 = add(noiseSource('pink'));
-    const lp = add(filter('lowpass', 700));
-    const g = add(gain(0.5));
-    const g2 = add(gain(0.12));
+    const lp = add(filter('lowpass', 500));
+    const g = add(gain(0.18));
     s.connect(lp).connect(g).connect(out);
-    s2.connect(filter('highpass', 1500)).connect(g2).connect(out);
-    add(...lfo(0.09, 0.4, g.gain));
-    add(...lfo(0.09, 0.1, g2.gain));
-    add(...lfo(0.09, 400, lp.frequency));
+    const s2 = add(noiseSource('pink'));
+    const hp = add(filter('highpass', 1200));
+    const g2 = add(gain(0.02));
+    s2.connect(hp).connect(g2).connect(out);
+    const wave = () => {
+      const t = ctx.currentTime;
+      const size = 0.35 + Math.random() * 0.5;
+      const rise = 2 + Math.random() * 2.5, fall = 3.5 + Math.random() * 4;
+      for (const [p, lo] of [[g.gain, 0.15], [g2.gain, 0.02]]) {
+        p.cancelScheduledValues(t); p.setValueAtTime(p.value, t);
+        p.linearRampToValueAtTime(lo + size * (p === g.gain ? 0.7 : 0.18), t + rise);
+        p.linearRampToValueAtTime(lo, t + rise + fall);
+      }
+      lp.frequency.cancelScheduledValues(t); lp.frequency.setValueAtTime(lp.frequency.value, t);
+      lp.frequency.linearRampToValueAtTime(600 + size * 900, t + rise);
+      lp.frequency.linearRampToValueAtTime(450, t + rise + fall);
+      later(wave, (rise + fall * (0.5 + Math.random() * 0.6)) * 1000);
+    };
+    wave();
   }
 
   if (gen.type === 'stream') {
-    const s = add(noiseSource('white'));
-    const bp = add(filter('bandpass', 1400, 0.6));
-    const g = add(gain(0.6));
-    s.connect(bp).connect(g).connect(out);
-    add(...lfo(3.1, 500, bp.frequency));
-    add(...lfo(0.7, 0.15, g.gain));
+    // deux bandes d'eau qui bougent chacune au hasard, plus un fond grave
+    for (const [center, spread, vol] of [[1300, 700, 0.45], [2600, 1200, 0.22]]) {
+      const src = add(noiseSource('white'));
+      const bp = add(filter('bandpass', center, 0.7));
+      const g = add(gain(vol));
+      src.connect(bp).connect(g).connect(out);
+      const move = () => {
+        const t = ctx.currentTime;
+        bp.frequency.setTargetAtTime(center + (Math.random() * 2 - 1) * spread, t, 0.05 + Math.random() * 0.2);
+        g.gain.setTargetAtTime(vol * (0.7 + Math.random() * 0.6), t, 0.3 + Math.random());
+        later(move, 120 + Math.random() * 600);
+      };
+      move();
+    }
     const s2 = add(noiseSource('brown'));
     s2.connect(filter('lowpass', 400)).connect(gain(0.35)).connect(out);
   }
@@ -206,9 +247,9 @@ function build(gen, out) {
         const eg = ctx.createGain(); eg.gain.setValueAtTime(0.9 * Math.random(), t);
         eg.gain.exponentialRampToValueAtTime(0.001, t + 0.01 + Math.random() * 0.03);
         src.connect(hp).connect(eg).connect(crackOut);
-        src.start(t, Math.random() * 5, 0.06);
+        src.start(t, Math.random() * 20, 0.06);
       }
-      timers.push(setTimeout(crack, 60 + Math.random() * 400));
+      later(crack, 60 + Math.random() * 400);
     };
     crack();
   }

@@ -22,8 +22,8 @@ const DEFAULT_DATA = {
     coachVoice: '',
     voiceEngine: 'device', // 'device' (gratuit) ou 'elevenlabs'
     elevenKey: '',
-    elevenVoiceId: '',
-    elevenVoiceName: '',
+    elevenVoiceId: 'ea8mX8XjQt6IYaKiIshC', // Mathieu : voix chaude et posée, accent québécois
+    elevenVoiceName: 'Mathieu (chaude, québécoise)',
     elevenModel: 'eleven_flash_v2_5',
     speakReplies: false,
     handsFree: false,
@@ -56,7 +56,9 @@ function load() {
     const raw = localStorage.getItem(KEY);
     if (!raw) return structuredClone(DEFAULT_DATA);
     const parsed = JSON.parse(raw);
-    return { ...structuredClone(DEFAULT_DATA), ...parsed, settings: { ...DEFAULT_DATA.settings, ...(parsed.settings || {}) } };
+    const out = { ...structuredClone(DEFAULT_DATA), ...parsed, settings: { ...DEFAULT_DATA.settings, ...(parsed.settings || {}) } };
+    if (!out.settings.elevenVoiceId) { out.settings.elevenVoiceId = DEFAULT_DATA.settings.elevenVoiceId; out.settings.elevenVoiceName = DEFAULT_DATA.settings.elevenVoiceName; }
+    return out;
   } catch {
     return structuredClone(DEFAULT_DATA);
   }

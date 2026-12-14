@@ -86,6 +86,15 @@ Pose les questions de la liste une à la fois, sans donner la réponse. Laisse-l
 [[RESULTAT id=<id> ok=oui]] s’il a réussi sans indice ou avec un seul indice, sinon [[RESULTAT id=<id> ok=non]].
 Puis passe à la suivante. À la fin, fais un mini-bilan en 2 phrases.`;
 
+const THEORY_RULES = `MODE RÉVISION DE LA THÉORIE (prioritaire sur la règle de longueur)
+L’élève vient de t’envoyer sa théorie (documents ci-dessus) et veut vérifier qu’il l’a comprise AVANT de faire ses exercices. C’est toi qui mènes.
+1. Premier message : un résumé court de toute la matière (150 mots max), découpé en parties numérotées (« Partie 1 : … »), une ligne par partie. Termine en annonçant qu’on vérifie partie par partie, puis pose tout de suite la première question sur la partie 1.
+2. Ensuite, une seule question à la fois, partie par partie, dans l’ordre. Alterne questions ouvertes (« explique-moi dans tes mots… », « donne un exemple… ») et choix de réponse. Pour un choix de réponse, mets chaque choix seul sur sa ligne, commençant par A), B), C) ou D) ; un seul est bon, et les mauvais choix sont des erreurs typiques d’élève.
+3. Après sa réponse : dis si c’est bon. Si c’est faux ou flou, réexplique la notion en 2-3 phrases avec un exemple tiré de ses documents [p. X], puis repose une question semblable. S’il bloque deux fois sur une partie, ajoute [[REVOIR: …]] pour qu’elle revienne en quiz.
+4. Il peut t’interrompre à tout moment pour poser SES questions : réponds-y clairement (ici tu peux expliquer directement, c’est de la théorie), puis reprends où vous étiez.
+5. Passe à la partie suivante quand il a réussi au moins 2 questions de la partie (ou s’il le demande). Annonce « Partie X/N ».
+6. À la fin : bilan en 3 phrases (parties solides, parties à revoir), puis propose de passer aux exercices.`;
+
 function buildSystem(chat) {
   const st = store.settings();
   const lang = speech.langById(st.coachLang);
@@ -110,6 +119,7 @@ function buildSystem(chat) {
     const before = [...new Set(log.slice(0, -1).map((t) => t.text))].slice(-4);
     blocks.push({ type: 'text', text: `EN CE MOMENT\nL’élève est en pleine séance d’étude (bloc ${live.cycle}/${live.plan.cycles}). Il dit travailler sur : « ${now} ».${before.length ? ` Plus tôt dans la séance : ${before.map((t) => `« ${t} »`).join(', ')}.` : ''} Pars de là sans lui redemander.` });
   }
+  if (chat.theory) blocks.push({ type: 'text', text: THEORY_RULES });
   if (chat.quiz) {
     const items = store.get().reviews.filter((r) => chat.quiz.includes(r.id));
     blocks.push({ type: 'text', text: `${QUIZ_RULES}\n\nQUESTIONS :\n${items.map((r) => `- id=${r.id} : ${r.prompt}`).join('\n')}` });
@@ -211,7 +221,7 @@ function renderHome() {
     ${homeTab === 'chats'
       ? (d.chats.length ? d.chats.slice().reverse().map((c) => {
           const last = c.messages[c.messages.length - 1];
-          return `<div class="list-row" data-chat="${c.id}"><div class="grow">${c.quiz ? '🔁 ' : ''}${esc(c.title)}</div><span class="sub">${fmtDate(last?.at || c.createdAt)}</span></div>`;
+          return `<div class="list-row" data-chat="${c.id}"><div class="grow">${c.quiz ? '🔁 ' : c.theory ? '🎓 ' : ''}${esc(c.title)}</div><span class="sub">${fmtDate(last?.at || c.createdAt)}</span></div>`;
         }).join('') : '<p class="muted center small" style="padding:20px 0">Aucune conversation.</p>')
       : `${d.materials.slice().reverse().map((m) => {
           const done = m.pages.filter((p) => p.status === 'done').length;
@@ -314,6 +324,19 @@ function startQuiz() {
   setTimeout(() => sendMessage(chat.id, 'On commence le quiz de révision. Pose-moi la première question.', []), 50);
 }
 
+// Révision de la théorie : le coach résume, puis c'est lui qui pose les questions.
+export function startTheoryReview(matId) {
+  const mat = store.get().materials.find((m) => m.id === matId);
+  if (!mat) return;
+  const chat = {
+    id: store.uid(), title: `Théorie : ${mat.name}`, examId: mat.examId || '',
+    materialIds: [mat.id], theory: true, messages: [], createdAt: Date.now(),
+  };
+  store.update((d) => { d.chats.push(chat); });
+  location.hash = `#/coach/chat/${chat.id}`;
+  setTimeout(() => sendMessage(chat.id, 'J’ai fini de t’envoyer ma théorie. Fais-moi un court résumé, puis questionne-moi partie par partie pour voir si j’ai compris.', []), 50);
+}
+
 // ---------- Documents ----------
 async function addDocModal() {
   const res = await modal(`
@@ -392,6 +415,7 @@ async function renderDoc(id) {
       <p class="muted small">${done === mat.pages.length ? 'Le coach a tout lu. Il va s’en servir dans tes conversations.' : processing.has(id) ? 'Lecture en cours… tu peux quitter cette page, ça continue.' : 'Des pages ne sont pas encore lues.'}</p>
       ${errors.length ? `<div class="banner">${esc(errors[0].error || 'Erreur')}</div>` : ''}
       ${done < mat.pages.length && !processing.has(id) ? '<button class="btn primary block" id="doc-retry">Lire les pages restantes</button>' : ''}
+      ${done > 0 && done === mat.pages.length ? '<button class="btn primary block" id="doc-review" style="margin-top:10px">🎓 Me faire questionner sur cette matière</button>' : ''}
       <div class="page-thumbs" id="doc-thumbs"></div>
       <div class="row" style="margin-top:12px">
         <label class="btn sm ghost grow" style="margin:0;color:var(--text)">+ Ajouter des pages<input type="file" id="doc-more" accept="image/*,application/pdf" multiple hidden></label>
@@ -407,6 +431,7 @@ async function renderDoc(id) {
     const url = await store.blobURL(p.blobId);
     thumbs.insertAdjacentHTML('beforeend', `<img src="${url}" alt="">`);
   }
+  $('#doc-review')?.addEventListener('click', () => startTheoryReview(id));
   $('#doc-retry')?.addEventListener('click', () => {
     store.update((d) => { d.materials.find((m) => m.id === id).pages.forEach((p) => { if (p.status !== 'done') p.status = 'pending'; }); });
     processMaterial(id);
@@ -438,7 +463,9 @@ async function renderChat(id) {
   if (!chat) { location.hash = '#/coach'; return; }
   setTitle(chat.title);
   const st = store.settings();
-  const quick = chat.quiz
+  const quick = chat.theory
+    ? ['🤔 Je sais pas', '🔄 Réexplique-moi', '⏭ Partie suivante', '❓ J’ai une question :']
+    : chat.quiz
     ? ['Je sais pas, un indice ?', 'Question suivante']
     : ['💡 Un indice', '✍️ Voici ma tentative :', '📘 Explique-moi la notion'];
 
@@ -530,19 +557,38 @@ async function drawThumbs() {
   for (const id of pendingImages) el.insertAdjacentHTML('beforeend', `<img src="${await store.blobURL(id)}" alt="photo à envoyer">`);
 }
 
+// Repère les choix de réponse « A) … » d'une question à choix multiples.
+function choicesOf(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    const m = line.match(/^\s*\**([A-D])\s*[)\.:]\**\s+(.+?)\s*$/);
+    if (m) out.push({ letter: m[1], text: m[2].replace(/\*\*/g, '') });
+  }
+  // il faut une suite A, B, (C, D) pour éviter les faux positifs
+  return out.length >= 2 && out.every((c, i) => c.letter === 'ABCD'[i]) ? out : [];
+}
+
 async function drawMessages(chat) {
   const list = $('#ch-list'); if (!list) return;
   let html = '';
+  const lastA = [...chat.messages].reverse().find((m) => m.role !== 'system');
   for (const m of chat.messages) {
     let imgs = '';
     for (const id of m.imageIds || []) imgs += `<img src="${await store.blobURL(id)}" alt="">`;
     if (m.role === 'system') html += `<div class="msg system">${esc(m.text)}</div>`;
-    else html += `<div class="msg ${m.role}">${imgs}${esc(m.text)}${m.role === 'assistant' && speech.canSpeak ? `<br><button class="speak" data-say="${esc(m.text)}">🔊 écouter</button>` : ''}</div>`;
+    else {
+      // dernière question à choix : les choix deviennent des boutons (et sortent de la bulle)
+      const ch = m === lastA && m.role === 'assistant' && streamingText?.chatId !== chat.id ? choicesOf(m.text) : [];
+      const shown = ch.length ? m.text.split('\n').filter((l) => !/^\s*\**[A-D]\s*[)\.:]/.test(l)).join('\n').trim() : m.text;
+      html += `<div class="msg ${m.role}">${imgs}${esc(shown)}${m.role === 'assistant' && speech.canSpeak ? `<br><button class="speak" data-say="${esc(m.text)}">🔊 écouter</button>` : ''}</div>`;
+      if (ch.length) html += `<div class="choices">${ch.map((c) => `<button class="choice" data-choice="${esc(c.letter + ') ' + c.text)}"><b>${c.letter}</b>${esc(c.text)}</button>`).join('')}</div>`;
+    }
   }
   if (streamingText !== null && streamingText.chatId === chat.id) {
     html += `<div class="msg assistant" id="ch-stream">${streamingText.text ? esc(streamingText.text) : '<span class="typing">•••</span>'}</div>`;
   }
   list.innerHTML = html;
+  $$('[data-choice]', list).forEach((b) => b.onclick = () => { speech.unlockAudio(); sendMessage(chat.id, b.dataset.choice, []); });
   $$('[data-say]', list).forEach((b) => b.onclick = () => {
     const st = store.settings(); speech.speak(b.dataset.say, speech.langById(st.coachLang).speech, st.coachVoice);
   });
