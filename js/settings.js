@@ -36,8 +36,24 @@ export function render(el) {
       ${s.voiceEngine === 'elevenlabs' ? `
         <label for="st-xi">Clé API ElevenLabs</label>
         <input id="st-xi" type="password" autocomplete="off" placeholder="sk_…" value="${esc(s.elevenKey)}">
-        <p class="muted small">Sur <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io</a> → API Keys. Voix par défaut : Mathieu (chaude, québécoise). Si elle ne joue pas, ajoute-la à « My Voices » dans la Voice Library, ou choisis une des tiennes.</p>
-        <div class="row" style="margin-top:8px"><select id="st-xi-voice" class="grow">${s.elevenVoiceId ? `<option value="${esc(s.elevenVoiceId)}">${esc(s.elevenVoiceName)}</option>` : '<option value="">Choisis une voix…</option>'}</select><button class="btn sm" id="st-xi-load">Mes voix</button></div>
+        <p class="muted small">Sur <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io</a> → API Keys. Active au moins la permission Text to Speech.</p>
+        <label>Voix</label>
+        <div class="voice-list">${speech.XI_VOICES.map((v) => `
+          <div class="voice-row ${v.id === s.elevenVoiceId ? 'on' : ''}" data-vid="${v.id}">
+            <button class="icon-btn vprev" data-prev="${esc(v.preview)}" data-vid2="${v.id}" aria-label="Écouter ${esc(v.name)}">▶</button>
+            <div class="grow"><b>${esc(v.name)}</b><span class="muted small"> · ${esc(v.desc)}</span></div>
+            ${v.id === s.elevenVoiceId ? '<span class="pill ok">✓</span>' : ''}
+          </div>`).join('')}
+          ${speech.XI_VOICES.some((v) => v.id === s.elevenVoiceId) ? '' : `<div class="voice-row on"><div class="grow"><b>${esc(s.elevenVoiceName || 'Ta voix')}</b></div><span class="pill ok">✓</span></div>`}
+        </div>
+        <p class="muted small">▶ = aperçu gratuit. Choisie, la voix doit être dans « My Voices » de ton compte : <a id="st-xi-add" href="https://elevenlabs.io/app/voice-library?voiceId=${esc(s.elevenVoiceId)}" target="_blank" rel="noopener">l’ajouter sur ElevenLabs</a>. <button class="link-btn" id="st-xi-load" style="font-size:inherit">Voir mes voix</button></p>
+        <select id="st-xi-voice" class="hidden"></select>
+        <label>Énergie de la voix</label>
+        <div class="seg" id="st-energy">
+          <button data-e="calme" class="${s.voiceEnergy === 'calme' ? 'active' : ''}">Calme</button>
+          <button data-e="normal" class="${s.voiceEnergy === 'normal' ? 'active' : ''}">Normale</button>
+          <button data-e="energique" class="${(s.voiceEnergy || 'energique') === 'energique' ? 'active' : ''}">Énergique</button>
+        </div>
         <label for="st-xi-model">Qualité</label>
         <select id="st-xi-model">
           <option value="eleven_flash_v2_5" ${s.elevenModel === 'eleven_flash_v2_5' ? 'selected' : ''}>Rapide (Flash) — moins cher</option>
@@ -82,7 +98,7 @@ export function render(el) {
       </div>
       <p class="muted small" style="margin-top:8px">La sauvegarde contient tes séances, examens, conversations et le texte de tes documents (pas les photos ni les sons importés).</p>
     </div>
-    <p class="muted small center">Bulle · version web 0.5</p>
+    <p class="muted small center">Bulle · version web 0.6</p>
   `;
 
   const saveField = (id, fn) => $(id).addEventListener('change', (e) => { store.update((d) => fn(d.settings, e.target.value)); toast('Enregistré'); });
@@ -93,20 +109,35 @@ export function render(el) {
   $('#st-voice') && saveField('#st-voice', (st, v) => { st.coachVoice = v; });
   $$('#st-engine button').forEach((b) => b.onclick = () => { store.update((d) => { d.settings.voiceEngine = b.dataset.v; }); render(el); });
   if ($('#st-xi')) {
-    saveField('#st-xi', (st, v) => { st.elevenKey = v.trim(); });
+    saveField('#st-xi', (st, v) => { st.elevenKey = speech.cleanKey(v); });
     saveField('#st-xi-model', (st, v) => { st.elevenModel = v; });
     $('#st-xi-voice').onchange = (e) => {
       const opt = e.target.selectedOptions[0];
+      if (!opt?.value) return;
       store.update((d) => { d.settings.elevenVoiceId = opt.value; d.settings.elevenVoiceName = opt.textContent.split(' — ')[0]; });
-      toast('Voix choisie');
+      toast('Voix choisie'); render(el);
     };
+    let prevAudio = null;
+    $$('.voice-row[data-vid]').forEach((r) => r.onclick = (ev) => {
+      if (ev.target.closest('.vprev')) return;
+      const v = speech.XI_VOICES.find((x) => x.id === r.dataset.vid);
+      store.update((d) => { d.settings.elevenVoiceId = v.id; d.settings.elevenVoiceName = v.name; });
+      toast(`${v.name} choisi`); render(el);
+    });
+    $$('.vprev').forEach((b) => b.onclick = () => {
+      prevAudio?.pause();
+      if (b.dataset.prev) { prevAudio = new Audio(b.dataset.prev); prevAudio.play().catch(() => toast('Aperçu indisponible')); }
+      else toast('Pas d’aperçu pour celle-là : choisis-la puis « Écouter un exemple »');
+    });
+    $$('#st-energy button').forEach((b) => b.onclick = () => { store.update((d) => { d.settings.voiceEnergy = b.dataset.e; }); render(el); });
     $('#st-xi-load').onclick = async () => {
       const key = store.settings().elevenKey;
       if (!key) { toast('Colle ta clé ElevenLabs d’abord'); return; }
       try {
         const vs = await speech.elevenVoices(key);
         const cur = store.settings().elevenVoiceId;
-        $('#st-xi-voice').innerHTML = '<option value="">Choisis une voix…</option>' + vs.map((v) => `<option value="${esc(v.id)}" ${v.id === cur ? 'selected' : ''}>${esc(v.name)}${v.desc ? ' — ' + esc(v.desc) : ''}</option>`).join('');
+        $('#st-xi-voice').classList.remove('hidden');
+        $('#st-xi-voice').innerHTML = '<option value="">Choisis une de tes voix…</option>' + vs.map((v) => `<option value="${esc(v.id)}" ${v.id === cur ? 'selected' : ''}>${esc(v.name)}${v.desc ? ' — ' + esc(v.desc) : ''}</option>`).join('');
         toast(`${vs.length} voix trouvées`);
       } catch (err) { toast(String(err.message || err)); }
     };

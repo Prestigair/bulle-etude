@@ -120,28 +120,36 @@ export function unlockAudio() {
 
 let speakToken = 0;
 
+// Traduit une erreur ElevenLabs en phrase claire (clé invalide, permission manquante, crédits…)
+async function elevenError(res) {
+  let status = '', msg = '';
+  try { const j = await res.json(); status = j?.detail?.status || ''; msg = j?.detail?.message || (typeof j?.detail === 'string' ? j.detail : ''); } catch { /* */ }
+  const perm = (msg.match(/permission\s+([a-z_]+)/i) || [])[1];
+  if (status === 'missing_permissions' || perm) {
+    const nice = { text_to_speech: 'Text to Speech', voices_read: 'Voices (lecture)' }[perm] || perm || 'une permission';
+    return new Error(`ta clé n’a pas la permission « ${nice} ». Sur ElevenLabs, modifie la clé (ou crée-en une) et active Text to Speech + Voices en lecture`);
+  }
+  if (status === 'invalid_api_key' || res.status === 401) return new Error('clé invalide : recopie-la au complet, sans espace (elle commence par sk_)');
+  if (res.status === 404 || /voice/i.test(status + msg)) return new Error('voix introuvable : ajoute-la à « My Voices » sur ElevenLabs');
+  if (/quota|credit/i.test(status + msg)) return new Error('crédits épuisés ce mois-ci');
+  return new Error('HTTP ' + res.status + (msg ? ' : ' + msg : ''));
+}
+
 // Voix ElevenLabs (payante, très naturelle). Retourne false si ça échoue.
 async function speakEleven(text, st, onEnd, token) {
   if (!st.elevenKey || !st.elevenVoiceId) return false;
   try {
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(st.elevenVoiceId)}?output_format=mp3_44100_64`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'xi-api-key': st.elevenKey, Accept: 'audio/mpeg' },
+      headers: { 'Content-Type': 'application/json', 'xi-api-key': cleanKey(st.elevenKey), Accept: 'audio/mpeg' },
       body: JSON.stringify({
         text: speakable(text),
         model_id: st.elevenModel || 'eleven_flash_v2_5',
         // stabilité élevée + style bas = voix posée et rassurante
-        voice_settings: { stability: 0.6, similarity_boost: 0.75, style: 0.1, use_speaker_boost: true, speed: 0.95 },
+        voice_settings: { ...(ENERGY[st.voiceEnergy] || ENERGY.energique), similarity_boost: 0.75, use_speaker_boost: true },
       }),
     });
-    if (!res.ok) {
-      let detail = '';
-      try { const j = await res.json(); detail = j?.detail?.status || j?.detail?.message || ''; } catch { /* */ }
-      if (res.status === 401) throw new Error('clé refusée');
-      if (res.status === 404 || /voice/i.test(detail)) throw new Error('voix introuvable : ajoute-la à « My Voices » sur ElevenLabs');
-      if (/quota|credit/i.test(detail)) throw new Error('crédits épuisés ce mois-ci');
-      throw new Error('HTTP ' + res.status + (detail ? ' ' + detail : ''));
-    }
+    if (!res.ok) throw await elevenError(res);
     const blob = await res.blob();
     if (token !== speakToken) return true; // annulé entre-temps
     const p = getPlayer();
@@ -190,9 +198,30 @@ export function stopSpeaking() {
 }
 
 // Liste les voix du compte ElevenLabs (celles ajoutées dans « My Voices »).
+// Ton de la voix : moins de stabilité + plus de style = plus vivant.
+export const ENERGY = {
+  calme: { stability: 0.6, style: 0.1, speed: 0.95 },
+  normal: { stability: 0.45, style: 0.3, speed: 1.0 },
+  energique: { stability: 0.32, style: 0.55, speed: 1.08 },
+};
+
+// Voix choisies dans la bibliothèque ElevenLabs (aperçus gratuits, ne coûtent aucun crédit).
+export const XI_VOICES = [
+  { id: 'AfA4MIwr090Bo8nXuLcY', name: 'Marcelin', desc: 'Québécois, animateur, énergie naturelle', preview: 'https://storage.googleapis.com/eleven-public-prod/database/workspace/40b98972895645af929a4b719bb429fe/voices/AfA4MIwr090Bo8nXuLcY/bc237d70-30e5-49ce-93d0-0216c9f9e52e.mp3' },
+  { id: 'jTMntimkJ1YmFkjl8alT', name: 'Olivier', desc: 'Québécois, jeune, confiant', preview: 'https://storage.googleapis.com/eleven-public-prod/database/workspace/30ec24350cf24f4bba14ba04fb77ccb3/voices/jTMntimkJ1YmFkjl8alT/kVg1LhMO2TffR6cfIPbw.mp3' },
+  { id: 'GMiYOSKrjrtKjU1G8xyM', name: 'Kasandra', desc: 'Québécoise, spontanée, amicale', preview: 'https://storage.googleapis.com/eleven-public-prod/database/workspace/8dc5467bc9d84bf3a384070b598e720d/voices/GMiYOSKrjrtKjU1G8xyM/OX3NKnP21KZupPoRXJGW.mp3' },
+  { id: 'nXbV1oNjVZJeyUXiHwTn', name: 'Pascal', desc: 'Québécois, ex-animateur radio, expressif', preview: '' },
+  { id: 'IRU6KGLRERRDMA2e269I', name: 'Julien', desc: 'Français de France, énergique, fait pour enseigner', preview: 'https://storage.googleapis.com/eleven-public-prod/database/workspace/420d9286e641419ea02d06ddd2787a05/voices/IRU6KGLRERRDMA2e269I/0VpAptFTZpE0PMTdB8DR.mp3' },
+  { id: '3Tp5mYhT9wrfnry9pzvV', name: 'Hugo', desc: 'Français de France, jeune, punché', preview: 'https://storage.googleapis.com/eleven-public-prod/database/workspace/e8ec2ffd901344d598d19cb76edab159/voices/3Tp5mYhT9wrfnry9pzvV/vtMoOtoB2K2uo20MLJKd.mp3' },
+  { id: '2CjvGoUw3yLswYUbWLpH', name: 'Maude', desc: 'Québécoise, chaleureuse', preview: 'https://storage.googleapis.com/eleven-public-prod/database/workspace/acd369dc7a3b46a8aa4fd3ded85029af/voices/2CjvGoUw3yLswYUbWLpH/hLxGKTsdxLgdRSKUw3zV.mp3' },
+  { id: 'ea8mX8XjQt6IYaKiIshC', name: 'Mathieu', desc: 'Québécois, calme et posé', preview: 'https://storage.googleapis.com/eleven-public-prod/database/workspace/01cc284339ac482cb5d2f64d9f2a09e0/voices/ea8mX8XjQt6IYaKiIshC/R73FHrqTJzJUAouj7qeR.mp3' },
+];
+
+export function cleanKey(k) { return String(k || '').replace(/[\s"'«»]/g, ''); }
+
 export async function elevenVoices(key) {
-  const res = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': key } });
-  if (!res.ok) throw new Error(res.status === 401 ? 'Clé ElevenLabs refusée' : 'HTTP ' + res.status);
+  const res = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': cleanKey(key) } });
+  if (!res.ok) { const e = await elevenError(res); throw new Error('ElevenLabs : ' + e.message); }
   const data = await res.json();
   return (data.voices || []).map((v) => ({
     id: v.voice_id, name: v.name,
