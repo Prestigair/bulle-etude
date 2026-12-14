@@ -7,7 +7,8 @@ import * as focus from './focus.js';
 import { esc, $, $$, setTitle, toast, modal, confirmBox, fmtClock, fmtDuration, daysUntil, chime } from './ui.js';
 import { editExamModal } from './tracking.js';
 import * as speech from './speech.js';
-import { openCoachForSession } from './coach.js';
+import { openCoachForSession, callCoachFromSession, writeCoachFromSession } from './coach.js';
+import * as reminders from './reminders.js';
 
 let tickTimer = null;
 let viewEl = null;
@@ -65,7 +66,9 @@ function renderSetup() {
             return items.length ? `<optgroup label="${esc(c.name)}">${items.map((s) => `<option value="sound:${s.id}" ${draft.sound.type === 'sound' && draft.sound.id === s.id ? 'selected' : ''}>${s.emoji} ${esc(s.name)}</option>`).join('')}</optgroup>` : '';
           }).join('')}`;
 
+  const nudge = reminders.nudge();
   viewEl.innerHTML = `
+    ${nudge ? `<button class="nudge" id="f-nudge" data-exam="${nudge.exam.id}"><b>📚 ${esc(nudge.text)}</b><span>${esc(nudge.sub)} Touche pour étudier pour ça.</span></button>` : ''}
     <div class="orb-wrap">
       <div class="orb" id="f-orb">
         <svg class="orb-ring" viewBox="0 0 120 120" aria-hidden="true">
@@ -156,6 +159,11 @@ function renderSetup() {
   $('#f-add-task').onclick = addTask;
   $('#f-task').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTask(); } });
   $$('[data-del]', viewEl).forEach((b) => b.onclick = () => { syncDraft(); draft.tasks.splice(+b.dataset.del, 1); renderSetup(); });
+  $('#f-nudge')?.addEventListener('click', (e) => {
+    syncDraft(); draft.examId = e.currentTarget.dataset.exam;
+    if (!draft.title) draft.title = nudge.exam.name;
+    renderSetup();
+  });
   $('#f-start').onclick = () => {
     syncDraft(); clearTimeout(previewTimer);
     // petite animation : le contenu s'efface, l'anneau se dessine, puis le chrono part
@@ -300,6 +308,11 @@ function renderRunning() {
       <button class="ex-btn" id="r-ex-plus"><b id="r-ex">${s.exercisesDone}</b><span>exercice${s.exercisesDone > 1 ? 's' : ''}${s.exerciseGoal ? ` / ${s.exerciseGoal}` : ''}</span><i>＋</i></button>
       <button class="link-btn" id="r-tasks">Tâches${s.tasks.length ? ` ${doneTasks}/${s.tasks.length}` : ''}</button>
     </div>`}
+
+    <div class="coach-bar">
+      <button id="r-write"><span>💬</span>Écrire au coach</button>
+      <button id="r-call" class="call"><span>📞</span>Appeler le coach</button>
+    </div>
   `;
 
   const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
@@ -320,6 +333,8 @@ function renderRunning() {
     if (navigator.vibrate) navigator.vibrate(30);
   });
   on('#r-tasks', tasksSheet);
+  on('#r-write', writeCoachFromSession);
+  on('#r-call', callCoachFromSession);
   on('#r-topic', topicSheet);
   on('#r-end', endSessionFlow);
   on('#r-sound', () => { const st = sounds.state(); if (!st.sound) sounds.startChoice(s.sound); else sounds.toggle(); renderRunning(); });

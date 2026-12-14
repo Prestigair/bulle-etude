@@ -2,6 +2,7 @@
 import * as store from './store.js';
 import * as speech from './speech.js';
 import * as focus from './focus.js';
+import * as reminders from './reminders.js';
 import { esc, $, $$, setTitle, toast, confirmBox } from './ui.js';
 
 const MODELS = [
@@ -66,6 +67,8 @@ export function render(el) {
       ${speech.canListen ? '' : '<p class="muted small">Ton navigateur ne permet pas de parler au coach (micro). Sur iPhone, utilise Safari ; sur Android, Chrome.</p>'}
     </div>
 
+    ${reminders.settingsCard()}
+
     <h2>Séances</h2>
     <div class="card">
       <div class="grid3">
@@ -98,7 +101,7 @@ export function render(el) {
       </div>
       <p class="muted small" style="margin-top:8px">La sauvegarde contient tes séances, examens, conversations et le texte de tes documents (pas les photos ni les sons importés).</p>
     </div>
-    <p class="muted small center">Bulle · version web 0.6</p>
+    <p class="muted small center">Bulle · version web 0.7</p>
   `;
 
   const saveField = (id, fn) => $(id).addEventListener('change', (e) => { store.update((d) => fn(d.settings, e.target.value)); toast('Enregistré'); });
@@ -106,6 +109,7 @@ export function render(el) {
   saveField('#st-model', (st, v) => { st.model = v; });
   saveField('#st-lang', (st, v) => { st.coachLang = v; st.coachVoice = ''; });
   $('#st-lang').addEventListener('change', () => render(el));
+  reminders.bindSettings(el, () => render(el));
   $('#st-voice') && saveField('#st-voice', (st, v) => { st.coachVoice = v; });
   $$('#st-engine button').forEach((b) => b.onclick = () => { store.update((d) => { d.settings.voiceEngine = b.dataset.v; }); render(el); });
   if ($('#st-xi')) {

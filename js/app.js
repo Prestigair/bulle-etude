@@ -6,6 +6,7 @@ import * as soundsView from './soundsview.js';
 import * as coach from './coach.js';
 import * as tracking from './tracking.js';
 import * as settings from './settings.js';
+import * as reminders from './reminders.js';
 import { $, $$ } from './ui.js';
 
 const routes = {
@@ -58,6 +59,8 @@ window.addEventListener('hashchange', route);
 if (store.get().activeSession && !location.hash.startsWith('#/seance')) location.hash = '#/seance';
 route();
 store.askPersistence();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reminders.notifyIfDue(); });
+reminders.notifyIfDue();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

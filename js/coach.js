@@ -28,6 +28,9 @@ function modelParams() {
   return p;
 }
 
+export const claudeClient = () => client();
+export const claudeParams = () => modelParams();
+
 function friendlyError(err) {
   const m = String(err?.message || err);
   if (m === 'NO_KEY') return 'Ajoute ta clé API dans les Réglages (⚙︎) pour activer le coach.';
@@ -574,6 +577,75 @@ async function drawThumbs() {
   for (const id of pendingImages) el.insertAdjacentHTML('beforeend', `<img src="${await store.blobURL(id)}" alt="photo à envoyer">`);
 }
 
+// ---------- Coach sans quitter la séance ----------
+// La conversation de la séance en cours (une seule par séance).
+function sessionChat() {
+  const live = store.get().activeSession;
+  if (!live) return null;
+  let chat = store.get().chats.find((c) => c.sessionId === live.id);
+  if (chat) return chat;
+  const examId = live.examId || '';
+  chat = {
+    id: store.uid(), title: liveTopic() || live.title, examId, sessionId: live.id,
+    materialIds: store.get().materials.filter((m) => examId && m.examId === examId).map((m) => m.id),
+    messages: [], createdAt: Date.now(),
+  };
+  store.update((d) => { d.chats.push(chat); });
+  return chat;
+}
+
+export function callCoachFromSession() {
+  const chat = sessionChat();
+  if (!chat) return;
+  speech.unlockAudio();
+  startCall(chat.id);
+}
+
+let sheetChatId = null;
+// Feuille de clavardage par-dessus la séance : on écrit au coach sans changer d'écran.
+export async function writeCoachFromSession() {
+  const chat = sessionChat();
+  if (!chat) return;
+  speech.unlockAudio();
+  sheetChatId = chat.id;
+  const lang = speech.langById(store.settings().coachLang);
+  if (!chat.messages.length) {
+    const topic = liveTopic();
+    const hello = lang.id.startsWith('en') ? `You’re on « ${topic} ». Where are you stuck?` : `T’es sur « ${topic} ». Où est-ce que tu bloques ? Montre-moi ce que t’as essayé.`;
+    store.update(() => { chat.messages.push({ role: 'assistant', text: hello, at: Date.now(), local: true }); });
+  }
+  await modal(`
+    <div class="sheet-head"><b>Coach</b><button class="icon-btn" data-a="x" aria-label="Fermer">✕</button></div>
+    <div class="chat sheet-chat" id="ch-list"></div>
+    <div class="thumbs" id="ch-thumbs"></div>
+    <div class="bar sheet-bar">
+      <label class="icon-btn" title="Photo" style="display:flex;align-items:center;justify-content:center;margin:0">📷<input type="file" id="ch-photo" accept="image/*" multiple hidden></label>
+      <textarea id="ch-input" rows="1" placeholder="Écris au coach…"></textarea>
+      <button class="icon-btn send" id="ch-send" aria-label="Envoyer">➤</button>
+    </div>`, (m, close) => {
+    m.classList.add('sheet');
+    const id = chat.id;
+    drawMessages(store.get().chats.find((c) => c.id === id));
+    const input = m.querySelector('#ch-input');
+    const send = () => {
+      const text = input.value.trim();
+      if (!text && !pendingImages.length) return;
+      const imgs = pendingImages; pendingImages = [];
+      input.value = ''; drawThumbs();
+      sendMessage(id, text, imgs);
+    };
+    m.querySelector('#ch-send').onclick = send;
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 700) { e.preventDefault(); send(); } });
+    m.querySelector('#ch-photo').onchange = async (e) => {
+      for (const f of e.target.files) pendingImages.push(await store.putBlob(await downscaleImage(f)));
+      e.target.value = ''; drawThumbs();
+    };
+    m.querySelector('[data-a=x]').onclick = () => close(null);
+  });
+  sheetChatId = null;
+  speech.stopSpeaking();
+}
+
 // ---------- Appel avec le coach ----------
 // Plein écran comme un appel : tu parles, il répond à voix haute, puis il t'écoute de nouveau.
 let call = null; // { chatId, startedAt, muted, timer }
@@ -696,7 +768,7 @@ async function drawMessages(chat) {
   $$('[data-say]', list).forEach((b) => b.onclick = () => {
     const st = store.settings(); speech.speak(b.dataset.say, speech.langById(st.coachLang).speech, st.coachVoice);
   });
-  window.scrollTo({ top: document.body.scrollHeight });
+  if (sheetChatId) list.scrollTop = list.scrollHeight; else window.scrollTo({ top: document.body.scrollHeight });
 }
 
 async function sendMessage(chatId, text, imageIds) {
@@ -704,7 +776,7 @@ async function sendMessage(chatId, text, imageIds) {
   const chatRef = () => store.get().chats.find((c) => c.id === chatId);
   if (!chatRef()) return;
   store.update(() => { chatRef().messages.push({ role: 'user', text, imageIds, at: Date.now() }); });
-  const isHere = () => location.hash === `#/coach/chat/${chatId}`;
+  const isHere = () => location.hash === `#/coach/chat/${chatId}` || sheetChatId === chatId;
   streamingText = { chatId, text: '' };
   if (isHere()) await drawMessages(chatRef());
 
@@ -723,7 +795,7 @@ async function sendMessage(chatId, text, imageIds) {
     stream.on('text', (delta) => {
       streamingText.text += delta;
       const el = document.getElementById('ch-stream');
-      if (el) { el.textContent = streamingText.text.replace(/\[\[[^\]]*\]?\]?$/, ''); window.scrollTo({ top: document.body.scrollHeight }); }
+      if (el) { el.textContent = streamingText.text.replace(/\[\[[^\]]*\]?\]?$/, ''); const l = $('#ch-list'); if (sheetChatId && l) l.scrollTop = l.scrollHeight; else window.scrollTo({ top: document.body.scrollHeight }); }
     });
     const msg = await stream.finalMessage();
     if (msg.stop_reason === 'refusal') finalText = 'Je ne peux pas t’aider avec ça. On revient à tes devoirs ?';

@@ -2,6 +2,7 @@
 import * as store from './store.js';
 import { bars, scatter } from './charts.js';
 import { esc, $, $$, setTitle, modal, confirmBox, toast, fmtDuration, fmtDate, daysUntil } from './ui.js';
+import * as reminders from './reminders.js';
 
 // ---------- Calculs ----------
 export function examStats(examId) {
@@ -75,7 +76,11 @@ export function render(el, params = []) {
     <div class="big-stat"><b>${fmtDuration(g.weekSec)}</b><span>cette semaine${g.streak ? ` · ${g.streak} jour${g.streak > 1 ? 's' : ''} de suite 🔥` : ''}</span></div>
 
     <div class="row between" style="margin-top:18px"><h2 style="margin:0">Examens</h2><button class="icon-btn" id="t-add" aria-label="Ajouter un examen">＋</button></div>
-    ${upcoming.length || graded.length ? '' : '<p class="muted small">Ajoute tes examens pour voir ton temps d’étude par examen.</p>'}
+    ${upcoming.length || graded.length ? '' : '<p class="muted small">Ajoute tes examens pour voir ton temps d’étude par examen et recevoir des rappels.</p>'}
+    <div class="row" style="gap:8px;margin:6px 0 10px">
+      <button class="btn sm ghost grow" id="t-import">⤓ Importer d’Omnivox</button>
+      ${upcoming.length ? '<button class="btn sm ghost grow" id="t-cal">📅 Rappels au calendrier</button>' : ''}
+    </div>
     ${upcoming.map(examRow).join('')}
     ${graded.map(examRow).join('')}
 
@@ -98,6 +103,8 @@ export function render(el, params = []) {
     </details>
   `;
   $('#t-add').onclick = async () => { if (await editExamModal()) render(el); };
+  $('#t-import').onclick = async () => { if (await reminders.importExamsModal()) render(el); };
+  $('#t-cal')?.addEventListener('click', reminders.exportCalendar);
   $$('[data-exam]', el).forEach((c) => c.onclick = () => { location.hash = `#/suivi/examen/${c.dataset.exam}`; });
   $$('[data-session]', el).forEach((c) => c.onclick = () => sessionModal(c.dataset.session));
 }

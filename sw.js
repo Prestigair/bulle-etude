@@ -1,11 +1,11 @@
 // Service worker : met l'appli en cache pour qu'elle s'ouvre même sans réseau.
 // Les appels au coach (api.anthropic.com) ne sont jamais mis en cache.
-const CACHE = 'bulle-v6';
+const CACHE = 'bulle-v7';
 const ASSETS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './js/app.js', './js/store.js', './js/ui.js', './js/sounds.js', './js/session.js',
   './js/focus.js', './js/tracking.js', './js/coach.js', './js/speech.js', './js/settings.js',
-  './js/charts.js', './js/soundsview.js', './js/music.js', './vendor/anthropic.js',
+  './js/charts.js', './js/soundsview.js', './js/music.js', './js/reminders.js', './vendor/anthropic.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
