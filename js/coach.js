@@ -7,7 +7,7 @@
 import Anthropic from '../vendor/anthropic.js';
 import * as store from './store.js';
 import * as speech from './speech.js';
-import { esc, $, $$, setTitle, toast, modal, confirmBox, downscaleImage, blobToBase64, fmtDate, daysUntil } from './ui.js';
+import { esc, $, $$, setTitle, toast, modal, confirmBox, downscaleImage, blobToBase64, fmtDate, fmtClock, daysUntil } from './ui.js';
 
 // ======================================================================
 // Appels à Claude
@@ -120,6 +120,8 @@ function buildSystem(chat) {
     blocks.push({ type: 'text', text: `EN CE MOMENT\nL’élève est en pleine séance d’étude (bloc ${live.cycle}/${live.plan.cycles}). Il dit travailler sur : « ${now} ».${before.length ? ` Plus tôt dans la séance : ${before.map((t) => `« ${t} »`).join(', ')}.` : ''} Pars de là sans lui redemander.` });
   }
   if (chat.theory) blocks.push({ type: 'text', text: THEORY_RULES });
+  if (call && call.chatId === chat.id) blocks.push({ type: 'text', text: `APPEL VOCAL EN COURS
+Vous vous parlez au téléphone : tout ce que tu écris est lu à voix haute. Réponds comme à l’oral, phrases courtes et naturelles, 60 mots max, pas de listes ni de symboles ni de marqueurs de mise en forme. Pour un choix de réponse, dis les choix à voix haute (« A : …, B : …, C : … ») et il répondra la lettre. Son texte vient de la reconnaissance vocale : s’il y a un mot bizarre, devine le sens ou fais-lui répéter.` });
   if (chat.quiz) {
     const items = store.get().reviews.filter((r) => chat.quiz.includes(r.id));
     blocks.push({ type: 'text', text: `${QUIZ_RULES}\n\nQUESTIONS :\n${items.map((r) => `- id=${r.id} : ${r.prompt}`).join('\n')}` });
@@ -200,7 +202,7 @@ export function render(el, params = []) {
   if (params[0] === 'doc' && params[1]) return renderDoc(params[1]);
   renderHome();
 }
-export function leave() { speech.stopListening(); speech.stopSpeaking(); handsFreeActive = false; }
+export function leave() { hangUp(); speech.stopListening(); speech.stopSpeaking(); handsFreeActive = false; }
 
 let homeTab = 'chats';
 function renderHome() {
@@ -211,6 +213,7 @@ function renderHome() {
   viewEl.innerHTML = `
     ${noKey ? `<p class="banner small">Ajoute ta clé API dans <a href="#/reglages">Réglages</a> pour activer le coach.</p>` : ''}
     <button class="btn primary big block" id="c-new">Commencer avec le coach</button>
+    ${speech.canListen ? '<button class="btn ghost block" id="c-call" style="margin-top:10px">📞 Appeler le coach</button>' : ''}
     ${due.length ? `<button class="btn teal block" id="c-quiz" style="margin-top:10px">🔁 ${due.length} question${due.length > 1 ? 's' : ''} à revoir</button>` : ''}
 
     <div class="seg" style="margin-top:22px">
@@ -230,6 +233,19 @@ function renderHome() {
         <button class="btn ghost block" id="c-add-doc" style="margin-top:14px">+ Ajouter un cahier ou des exercices</button>`}
   `;
   $('#c-new').onclick = newChatModal;
+  $('#c-call')?.addEventListener('click', () => {
+    speech.unlockAudio();
+    const topic = liveTopic();
+    const examId = store.get().activeSession?.examId || defaultExamId() || '';
+    const chat = {
+      id: store.uid(), title: topic || `Appel du ${fmtDate(Date.now())}`, examId,
+      materialIds: store.get().materials.filter((m) => examId && m.examId === examId).map((m) => m.id),
+      messages: [], createdAt: Date.now(),
+    };
+    store.update((d) => { d.chats.push(chat); });
+    location.hash = `#/coach/chat/${chat.id}`;
+    setTimeout(() => startCall(chat.id), 80);
+  });
   $('#c-add-doc')?.addEventListener('click', addDocModal);
   $('#c-quiz')?.addEventListener('click', startQuiz);
   $$('[data-tab]', viewEl).forEach((b) => b.onclick = () => { homeTab = b.dataset.tab; renderHome(); });
@@ -474,7 +490,7 @@ async function renderChat(id) {
       ${store.get().activeSession ? '<a href="#/seance" class="small">← Ma séance</a>' : '<a href="#/coach" class="small">← Coach</a>'}
       <div class="row" style="gap:4px">
         <button class="icon-btn" id="ch-speak" title="Lire les réponses à voix haute" style="opacity:${st.speakReplies ? 1 : 0.45}">🔊</button>
-        ${speech.canListen ? `<button class="icon-btn" id="ch-hands" title="Mains libres" style="opacity:${handsFreeActive ? 1 : 0.45}">🎙️</button>` : ''}
+        ${speech.canListen ? '<button class="icon-btn" id="ch-call" title="Appeler le coach">📞</button>' : ''}
       </div>
     </div>
     <div class="chat" id="ch-list"></div>
@@ -519,13 +535,7 @@ async function renderChat(id) {
     drawThumbs();
   };
   $('#ch-speak').onclick = () => { store.update((d) => { d.settings.speakReplies = !d.settings.speakReplies; }); if (!store.settings().speakReplies) speech.stopSpeaking(); toast(store.settings().speakReplies ? 'Lecture à voix haute activée' : 'Lecture à voix haute coupée'); renderChat(id); };
-  $('#ch-hands')?.addEventListener('click', () => {
-    handsFreeActive = !handsFreeActive;
-    if (handsFreeActive) { store.update((d) => { d.settings.speakReplies = true; }); startListening(id); }
-    else { speech.stopListening(); }
-    toast(handsFreeActive ? 'Mains libres : parle, il te répond à voix haute' : 'Mains libres coupé');
-    renderChat(id);
-  });
+  $('#ch-call')?.addEventListener('click', () => { speech.unlockAudio(); startCall(id); });
   $('#ch-mic')?.addEventListener('click', () => {
     if (speech.isListening()) { speech.stopListening(); return; }
     startListening(id);
@@ -538,12 +548,19 @@ function startListening(chatId) {
   speech.stopSpeaking();
   const mic = $('#ch-mic'); const input = $('#ch-input');
   mic?.classList.add('rec');
+  if (call && call.muted) { callState('muted'); return; }
+  callState('listening');
   speech.listen(lang.speech, {
-    onInterim: (t) => { if (input) input.value = t; },
-    onResult: (t) => { if (input) input.value = ''; const imgs = pendingImages; pendingImages = []; drawThumbs(); sendMessage(chatId, t, imgs); },
-    onEnd: () => { $('#ch-mic')?.classList.remove('rec'); },
+    onInterim: (t) => { if (input && !call) input.value = t; callState('listening', t); },
+    onResult: (t) => { if (input) input.value = ''; const imgs = pendingImages; pendingImages = []; drawThumbs(); callState('thinking', t); sendMessage(chatId, t, imgs); },
+    onEnd: () => {
+      $('#ch-mic')?.classList.remove('rec');
+      // en appel, s'il n'a rien compris, il se remet à écouter
+      if (call && call.chatId === chatId && call.state === 'listening' && !call.muted) setTimeout(() => call && call.state === 'listening' && !call.muted && !speech.isListening() && startListening(chatId), 300);
+    },
     onError: (e) => {
       $('#ch-mic')?.classList.remove('rec');
+      if (call && (e === 'no-speech' || e === 'aborted')) { if (e === 'no-speech') setTimeout(() => call && !call.muted && !speech.isListening() && startListening(chatId), 300); return; }
       if (e === 'not-allowed') toast('Autorise le micro pour parler au coach.');
       else if (e !== 'no-speech' && e !== 'aborted') toast('Micro : ' + e);
       if (handsFreeActive && e === 'no-speech') setTimeout(() => handsFreeActive && startListening(chatId), 400);
@@ -555,6 +572,93 @@ async function drawThumbs() {
   const el = $('#ch-thumbs'); if (!el) return;
   el.innerHTML = '';
   for (const id of pendingImages) el.insertAdjacentHTML('beforeend', `<img src="${await store.blobURL(id)}" alt="photo à envoyer">`);
+}
+
+// ---------- Appel avec le coach ----------
+// Plein écran comme un appel : tu parles, il répond à voix haute, puis il t'écoute de nouveau.
+let call = null; // { chatId, startedAt, muted, timer }
+
+function startCall(chatId) {
+  if (call) hangUp();
+  if (!speech.canListen) { toast('Ton navigateur ne permet pas le micro. Sur iPhone : Safari ; sur Android : Chrome.'); return; }
+  const chat = store.get().chats.find((c) => c.id === chatId);
+  if (!chat) return;
+  call = { chatId, startedAt: Date.now(), muted: false, timer: null };
+  handsFreeActive = true;
+  const el = document.createElement('div');
+  el.id = 'call';
+  el.innerHTML = `
+    <div class="call-top"><div class="call-name">Bulle</div><div class="call-time" id="call-time">00:00</div></div>
+    <button class="call-orb" id="call-orb" aria-label="Couper la parole"><span class="call-core">🫧</span></button>
+    <div class="call-state" id="call-state">Ça sonne…</div>
+    <div class="call-text" id="call-text"></div>
+    <div class="call-actions">
+      <button class="call-btn" id="call-mute" aria-label="Micro"><span>🎤</span><small>Micro</small></button>
+      <button class="call-btn hang" id="call-hang" aria-label="Raccrocher"><span>📞</span><small>Raccrocher</small></button>
+      <button class="call-btn" id="call-chat" aria-label="Voir le texte"><span>💬</span><small>Texte</small></button>
+    </div>`;
+  document.body.appendChild(el);
+  document.body.classList.add('in-call');
+  requestAnimationFrame(() => el.classList.add('open'));
+  call.timer = setInterval(() => { const t = document.getElementById('call-time'); if (t && call) t.textContent = fmtClock((Date.now() - call.startedAt) / 1000); }, 500);
+
+  $('#call-hang').onclick = hangUp;
+  $('#call-chat').onclick = hangUp;
+  $('#call-mute').onclick = () => {
+    if (!call) return;
+    call.muted = !call.muted;
+    $('#call-mute').classList.toggle('off', call.muted);
+    if (call.muted) { speech.stopListening(); callState('muted'); }
+    else startListening(chatId);
+  };
+  // toucher la bulle pendant qu'il parle = lui couper la parole
+  $('#call-orb').onclick = () => {
+    if (!call) return;
+    if (call.state === 'speaking') { speech.stopSpeaking(); startListening(chatId); }
+    else if (call.state !== 'listening' && call.state !== 'thinking') startListening(chatId);
+  };
+
+  const st = store.settings();
+  const lang = speech.langById(st.coachLang);
+  const first = !chat.messages.some((m) => m.role === 'user');
+  const hello = lang.id.startsWith('en') ? 'Hey! I’m listening, what are you working on?' : 'Salut ! Je t’écoute. Sur quoi tu travailles ?';
+  if (first) {
+    store.update(() => { chat.messages.push({ role: 'assistant', text: hello, at: Date.now(), local: true }); });
+    setTimeout(() => {
+      if (!call) return;
+      callState('speaking', hello);
+      speech.speak(hello, lang.speech, st.coachVoice, { onEnd: () => { if (call) startListening(chatId); } });
+    }, 700);
+  } else setTimeout(() => call && startListening(chatId), 500);
+}
+
+function callState(state, text) {
+  if (!call) return;
+  call.state = state;
+  const el = document.getElementById('call');
+  if (!el) return;
+  el.dataset.state = state;
+  const labels = { listening: 'Je t’écoute…', thinking: 'Il réfléchit…', speaking: 'Il te parle · touche la bulle pour le couper', muted: 'Micro coupé', error: 'Oups' };
+  const st = document.getElementById('call-state'); if (st) st.textContent = labels[state] || '';
+  const tx = document.getElementById('call-text');
+  if (tx && text !== undefined) tx.textContent = state === 'speaking' || state === 'error' ? text : text ? `« ${text} »` : '';
+  if (tx && state === 'listening' && text === undefined) tx.textContent = '';
+}
+
+function hangUp() {
+  if (!call) return;
+  const chatId = call.chatId;
+  clearInterval(call.timer);
+  call = null;
+  handsFreeActive = false;
+  speech.stopListening(); speech.stopSpeaking();
+  document.body.classList.remove('in-call');
+  const el = document.getElementById('call');
+  if (el) { el.classList.remove('open'); setTimeout(() => el.remove(), 300); }
+  if (location.hash === `#/coach/chat/${chatId}`) {
+    const chat = store.get().chats.find((c) => c.id === chatId);
+    if (chat) drawMessages(chat);
+  }
 }
 
 // Repère les choix de réponse « A) … » d'une question à choix multiples.
@@ -627,6 +731,7 @@ async function sendMessage(chatId, text, imageIds) {
   } catch (err) {
     streamingText = null;
     store.update(() => { chatRef().messages.push({ role: 'system', text: friendlyError(err), at: Date.now() }); });
+    if (call && call.chatId === chatId) callState('error', friendlyError(err));
     if (isHere()) drawMessages(chatRef());
     return;
   }
@@ -641,6 +746,13 @@ async function sendMessage(chatId, text, imageIds) {
   if (isHere()) await drawMessages(chatRef());
 
   const st = store.settings();
+  if (call && call.chatId === chatId) {
+    callState('speaking', clean);
+    speech.speak(clean, speech.langById(st.coachLang).speech, st.coachVoice, {
+      onEnd: () => { if (call && call.chatId === chatId) startListening(chatId); },
+    });
+    return;
+  }
   if (st.speakReplies && isHere()) {
     speech.speak(clean, speech.langById(st.coachLang).speech, st.coachVoice, {
       onEnd: () => { if (handsFreeActive && isHere()) startListening(chatId); },

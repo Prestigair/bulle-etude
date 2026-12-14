@@ -82,7 +82,7 @@ export function render(el) {
       </div>
       <p class="muted small" style="margin-top:8px">La sauvegarde contient tes séances, examens, conversations et le texte de tes documents (pas les photos ni les sons importés).</p>
     </div>
-    <p class="muted small center">Bulle · version web 0.4</p>
+    <p class="muted small center">Bulle · version web 0.5</p>
   `;
 
   const saveField = (id, fn) => $(id).addEventListener('change', (e) => { store.update((d) => fn(d.settings, e.target.value)); toast('Enregistré'); });

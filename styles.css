@@ -367,3 +367,41 @@ body.focus-mode.on-seance main { padding-top: 20px; }
 }
 .choice b { color: var(--accent); flex: none; }
 .choice:active { background: var(--card2); }
+
+/* ---------- Appel avec le coach ---------- */
+#call {
+  position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center;
+  padding: calc(40px + var(--safe-t)) 24px calc(34px + var(--safe-b));
+  background: radial-gradient(circle at 50% 38%, #2f2a66 0%, #1a1738 55%, #110f26 100%);
+  opacity: 0; transform: translateY(24px); transition: opacity .3s, transform .3s;
+}
+#call.open { opacity: 1; transform: none; }
+body.in-call { overflow: hidden; }
+.call-top { text-align: center; }
+.call-name { font-size: 26px; font-weight: 700; }
+.call-time { color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 4px; }
+.call-orb {
+  margin: auto 0 18px; width: min(56vw, 230px); aspect-ratio: 1; border-radius: 50%; border: 0; cursor: pointer;
+  background: radial-gradient(circle at 40% 35%, #b3a6ff 0%, #8c78ff 45%, #5b47d6 100%);
+  box-shadow: 0 0 0 0 rgba(140,120,255,.45), 0 20px 70px -10px rgba(140,120,255,.7);
+  display: flex; align-items: center; justify-content: center; transition: transform .4s;
+  animation: call-idle 4s ease-in-out infinite;
+}
+.call-core { font-size: 54px; filter: saturate(.9); }
+#call[data-state=listening] .call-orb { animation: call-listen 1.6s ease-in-out infinite; }
+#call[data-state=thinking] .call-orb { animation: call-think 1s ease-in-out infinite; }
+#call[data-state=speaking] .call-orb { animation: call-speak .5s ease-in-out infinite alternate; background: radial-gradient(circle at 40% 35%, #c4f2ec 0%, #5fd3c6 50%, #2f9e92 100%); }
+#call[data-state=muted] .call-orb { animation: none; filter: grayscale(.7) brightness(.7); }
+@keyframes call-idle { 50% { transform: scale(1.03); } }
+@keyframes call-listen { 0% { box-shadow: 0 0 0 0 rgba(140,120,255,.5), 0 20px 70px -10px rgba(140,120,255,.7); } 100% { box-shadow: 0 0 0 34px rgba(140,120,255,0), 0 20px 70px -10px rgba(140,120,255,.7); } }
+@keyframes call-think { 50% { transform: scale(.94); opacity: .8; } }
+@keyframes call-speak { from { transform: scale(1); } to { transform: scale(1.07); } }
+.call-state { color: var(--muted); font-size: 15px; text-align: center; min-height: 22px; }
+.call-text { margin: 14px 0 auto; max-width: 420px; text-align: center; font-size: 17px; line-height: 1.5; min-height: 80px; max-height: 28vh; overflow: auto; color: var(--text); }
+.call-actions { display: flex; gap: 34px; margin-top: 18px; }
+.call-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; background: none; border: 0; color: var(--muted); cursor: pointer; }
+.call-btn span { width: 64px; height: 64px; border-radius: 50%; background: rgba(255,255,255,.1); display: flex; align-items: center; justify-content: center; font-size: 24px; }
+.call-btn.off span { background: #fff; filter: grayscale(1); }
+.call-btn.hang span { background: var(--danger); transform: rotate(135deg); }
+.call-btn small { font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .call-orb, #call[data-state] .call-orb { animation: none; } }
